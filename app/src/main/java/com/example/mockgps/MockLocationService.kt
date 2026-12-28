@@ -1,5 +1,6 @@
 package com.example.mockgps
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,16 +21,20 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationServices
 import java.util.Locale
 
 class MockLocationService : Service() {
 
     private lateinit var locationManager: LocationManager
+    private lateinit var fusedLocationClient: FusedLocationProviderClient
     private lateinit var storage: LocationStorage
     private val handler = Handler(Looper.getMainLooper())
 
     private var activeLat: Double = 0.0
     private var activeLon: Double = 0.0
+    private var gmsMockEnabled: Boolean = false
     private val registeredProviders = mutableSetOf<String>()
 
     private val mockRunnable = object : Runnable {
@@ -50,7 +55,8 @@ class MockLocationService : Service() {
                     notifyDeveloperOptionsRequired()
                     storage.clearActiveMock()
                     stopSelf()
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    showErrorToast(e.localizedMessage ?: "Unknown error")
                     storage.clearActiveMock()
                     stopSelf()
                 }
@@ -61,6 +67,7 @@ class MockLocationService : Service() {
     override fun onCreate() {
         super.onCreate()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         storage = LocationStorage(this)
         createNotificationChannel()
     }
@@ -112,6 +119,7 @@ class MockLocationService : Service() {
 
         try {
             setupTestProviders()
+            enableFusedMockModeSafely()
             activeLat = latitude
             activeLon = longitude
             storage.setActiveMock(locationId, locationName, latitude, longitude)
@@ -129,8 +137,9 @@ class MockLocationService : Service() {
             notifyDeveloperOptionsRequired()
             stopSelf()
             return START_NOT_STICKY
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             storage.clearActiveMock()
+            showErrorToast(e.localizedMessage ?: "Unknown error")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -141,6 +150,7 @@ class MockLocationService : Service() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         storage.clearActiveMock()
+        disableFusedMockModeSafely()
         removeTestProvidersSafely()
         super.onDestroy()
     }
@@ -151,11 +161,11 @@ class MockLocationService : Service() {
         // Primary GPS provider must succeed (throws SecurityException if not selected in Developer Options).
         registerSingleTestProvider(LocationManager.GPS_PROVIDER)
 
-        // Also mock NETWORK_PROVIDER (and FUSED_PROVIDER on API 31+) for full browser/app coverage.
+        // Also mock NETWORK_PROVIDER for full app & browser coverage.
         try {
             registerSingleTestProvider(LocationManager.NETWORK_PROVIDER)
         } catch (_: IllegalArgumentException) {
-            // Some devices may not allow mocking network provider; GPS provider remains active.
+            // Some devices may restrict network test provider; GPS provider remains active.
         }
     }
 
@@ -195,27 +205,76 @@ class MockLocationService : Service() {
         registeredProviders.add(provider)
     }
 
+    @SuppressLint("MissingPermission")
+    private fun enableFusedMockModeSafely() {
+        try {
+            fusedLocationClient.setMockMode(true)
+                .addOnSuccessListener { gmsMockEnabled = true }
+                .addOnFailureListener { gmsMockEnabled = false }
+        } catch (_: Exception) {
+            gmsMockEnabled = false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun disableFusedMockModeSafely() {
+        if (!gmsMockEnabled) return
+        try {
+            fusedLocationClient.setMockMode(false)
+        } catch (_: Exception) {
+            // Ignore cleanup errors.
+        } finally {
+            gmsMockEnabled = false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     private fun injectMockLocations(latitude: Double, longitude: Double) {
         val nowMillis = System.currentTimeMillis()
         val nowNanos = SystemClock.elapsedRealtimeNanos()
 
         for (provider in registeredProviders.toList()) {
-            val mockLocation = Location(provider).apply {
-                this.latitude = latitude
-                this.longitude = longitude
-                altitude = 0.0
-                accuracy = 1.0f
-                speed = 0.0f
-                bearing = 0.0f
-                time = nowMillis
-                elapsedRealtimeNanos = nowNanos
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    verticalAccuracyMeters = 1.0f
-                    speedAccuracyMetersPerSecond = 0.1f
-                    bearingAccuracyDegrees = 0.1f
-                }
-            }
+            val mockLocation = buildMockLocation(provider, latitude, longitude, nowMillis, nowNanos)
             locationManager.setTestProviderLocation(provider, mockLocation)
+        }
+
+        if (gmsMockEnabled) {
+            try {
+                val gmsLocation = buildMockLocation(
+                    LocationManager.GPS_PROVIDER,
+                    latitude,
+                    longitude,
+                    nowMillis,
+                    nowNanos
+                )
+                fusedLocationClient.setMockLocation(gmsLocation)
+            } catch (_: Exception) {
+                // LocationManager providers continue injecting.
+            }
+        }
+    }
+
+    private fun buildMockLocation(
+        provider: String,
+        latitude: Double,
+        longitude: Double,
+        nowMillis: Long,
+        nowNanos: Long
+    ): Location {
+        return Location(provider).apply {
+            this.latitude = latitude
+            this.longitude = longitude
+            altitude = 0.0
+            accuracy = 1.0f
+            speed = 0.0f
+            bearing = 0.0f
+            time = nowMillis
+            elapsedRealtimeNanos = nowNanos
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                verticalAccuracyMeters = 1.0f
+                speedAccuracyMetersPerSecond = 0.1f
+                bearingAccuracyDegrees = 0.1f
+            }
         }
     }
 
@@ -238,6 +297,16 @@ class MockLocationService : Service() {
             Toast.makeText(
                 applicationContext,
                 getString(R.string.toast_select_dev_options),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun showErrorToast(message: String) {
+        handler.post {
+            Toast.makeText(
+                applicationContext,
+                getString(R.string.toast_mock_error_format, message),
                 Toast.LENGTH_LONG
             ).show()
         }

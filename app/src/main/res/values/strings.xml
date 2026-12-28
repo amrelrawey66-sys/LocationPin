@@ -22,6 +22,10 @@
     <string name="toast_fetching_location">جارٍ التقاط الموقع الحالي…</string>
     <string name="toast_enable_location_service">خدمة الموقع (GPS) متوقفة في الهاتف، يرجى تفعيلها أولاً</string>
     <string name="toast_mock_started_format">تم تفعيل الموقع الوهمي: %1$s</string>
+    <string name="toast_mock_error_format">خطأ في تفعيل الموقع الوهمي: %1$s</string>
+    <string name="hint_manual_coords">أو أدخل الإحداثيات يدوياً (مثال: 33.8938, 35.5418)</string>
+    <string name="btn_save_manual">حفظ الإحداثيات اليدوية</string>
+    <string name="toast_invalid_coords">صيغة الإحداثيات غير صحيحة (مثال: 33.8938, 35.5418)</string>
     <string name="notification_channel_name">خدمة الموقع المثبت</string>
     <string name="notification_title_format">الموقع المثبت نشط: %1$s</string>
 </resources>

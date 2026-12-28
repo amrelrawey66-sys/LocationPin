@@ -120,6 +120,34 @@
                     app:backgroundTint="@color/primary_blue"
                     app:cornerRadius="8dp" />
 
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:hint="@string/hint_manual_coords">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etManualCoords"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:textDirection="ltr" />
+
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSaveManual"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/btn_save_manual"
+                    android:textColor="@color/primary_blue"
+                    app:cornerRadius="8dp"
+                    app:strokeColor="@color/primary_blue" />
+
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

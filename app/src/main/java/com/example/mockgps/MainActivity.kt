@@ -25,6 +25,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.textfield.TextInputEditText
@@ -34,6 +38,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var storage: LocationStorage
     private lateinit var locationManager: LocationManager
+    private lateinit var fusedLocationClient: FusedLocationProviderClient
 
     private lateinit var cardStatus: MaterialCardView
     private lateinit var tvStatusTitle: TextView
@@ -41,12 +46,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnStopMock: MaterialButton
     private lateinit var etLocationName: TextInputEditText
     private lateinit var btnCaptureLocation: MaterialButton
+    private lateinit var etManualCoords: TextInputEditText
+    private lateinit var btnSaveManual: MaterialButton
     private lateinit var tvEmptyList: TextView
     private lateinit var layoutSavedLocations: LinearLayout
     private lateinit var btnDeveloperOptions: MaterialButton
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeSignals = mutableListOf<CancellationSignal>()
+    private var gmsCancellationToken: CancellationTokenSource? = null
     private var legacyLocationListener: LocationListener? = null
     private var captureTimeoutRunnable: Runnable? = null
     private var isCapturingLocation = false
@@ -84,6 +92,7 @@ class MainActivity : AppCompatActivity() {
 
         storage = LocationStorage(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
         cardStatus = findViewById(R.id.cardStatus)
         tvStatusTitle = findViewById(R.id.tvStatusTitle)
@@ -91,12 +100,18 @@ class MainActivity : AppCompatActivity() {
         btnStopMock = findViewById(R.id.btnStopMock)
         etLocationName = findViewById(R.id.etLocationName)
         btnCaptureLocation = findViewById(R.id.btnCaptureLocation)
+        etManualCoords = findViewById(R.id.etManualCoords)
+        btnSaveManual = findViewById(R.id.btnSaveManual)
         tvEmptyList = findViewById(R.id.tvEmptyList)
         layoutSavedLocations = findViewById(R.id.layoutSavedLocations)
         btnDeveloperOptions = findViewById(R.id.btnDeveloperOptions)
 
         btnCaptureLocation.setOnClickListener {
             captureCurrentLocation()
+        }
+
+        btnSaveManual.setOnClickListener {
+            saveManualCoordinates()
         }
 
         btnStopMock.setOnClickListener {
@@ -159,6 +174,34 @@ class MainActivity : AppCompatActivity() {
         return fineGranted || coarseGranted
     }
 
+    private fun saveManualCoordinates() {
+        val raw = etManualCoords.text?.toString()?.trim().orEmpty()
+        val parts = raw.split(",", "،", " ").map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size != 2) {
+            Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
+            return
+        }
+        val lat = parts[0].toDoubleOrNull()
+        val lon = parts[1].toDoubleOrNull()
+        if (lat == null || lon == null || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
+            Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val enteredName = etLocationName.text?.toString()?.trim()
+            .orEmpty()
+            .ifBlank { getString(R.string.default_location_name) }
+
+        storage.saveOrUpdateLocation(enteredName, lat, lon)
+        etManualCoords.setText("")
+        Toast.makeText(
+            this,
+            getString(R.string.toast_location_saved_format, enteredName),
+            Toast.LENGTH_SHORT
+        ).show()
+        refreshUi()
+    }
+
     @SuppressLint("MissingPermission")
     private fun captureCurrentLocation() {
         if (storage.isMockActive()) {
@@ -202,12 +245,29 @@ class MainActivity : AppCompatActivity() {
         // Timeout fallback so indoor GPS never hangs indefinitely.
         val timeout = Runnable {
             if (isCapturingLocation) {
-                onLocationCaptured(enteredName, getBestLastKnownLocation())
+                fallbackToLastKnownLocation(enteredName)
             }
         }
         captureTimeoutRunnable = timeout
         mainHandler.postDelayed(timeout, CAPTURE_TIMEOUT_MS)
 
+        // 1. Race Google Play Services FusedLocationProviderClient (fastest indoors & outdoors).
+        try {
+            val tokenSource = CancellationTokenSource()
+            gmsCancellationToken = tokenSource
+            fusedLocationClient.getCurrentLocation(
+                Priority.PRIORITY_HIGH_ACCURACY,
+                tokenSource.token
+            ).addOnSuccessListener { gmsLocation ->
+                if (isCapturingLocation && gmsLocation != null) {
+                    onLocationCaptured(enteredName, gmsLocation)
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through to Android LocationManager providers below.
+        }
+
+        // 2. Simultaneously race Android LocationManager providers (works even without Play Services).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val candidateProviders = mutableListOf<String>()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -222,32 +282,17 @@ class MainActivity : AppCompatActivity() {
                 candidateProviders.add(LocationManager.NETWORK_PROVIDER)
             }
 
-            if (candidateProviders.isEmpty()) {
-                onLocationCaptured(enteredName, getBestLastKnownLocation())
-                return
-            }
-
-            var remainingCallbacks = candidateProviders.size
             for (provider in candidateProviders) {
                 val signal = CancellationSignal()
                 activeSignals.add(signal)
                 try {
                     locationManager.getCurrentLocation(provider, signal, mainExecutor) { loc ->
-                        if (!isCapturingLocation) return@getCurrentLocation
-                        if (loc != null) {
+                        if (isCapturingLocation && loc != null) {
                             onLocationCaptured(enteredName, loc)
-                        } else {
-                            remainingCallbacks--
-                            if (remainingCallbacks <= 0) {
-                                onLocationCaptured(enteredName, getBestLastKnownLocation())
-                            }
                         }
                     }
                 } catch (_: Exception) {
-                    remainingCallbacks--
-                    if (remainingCallbacks <= 0 && isCapturingLocation) {
-                        onLocationCaptured(enteredName, getBestLastKnownLocation())
-                    }
+                    // Other providers or GMS will handle it.
                 }
             }
         } else {
@@ -265,7 +310,6 @@ class MainActivity : AppCompatActivity() {
             }
             legacyLocationListener = listener
 
-            var requestedAny = false
             val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
             for (provider in providers) {
                 if (isProviderAvailableAndEnabled(provider)) {
@@ -277,16 +321,28 @@ class MainActivity : AppCompatActivity() {
                             listener,
                             Looper.getMainLooper()
                         )
-                        requestedAny = true
                     } catch (_: Exception) {
                         // Try next provider.
                     }
                 }
             }
+        }
+    }
 
-            if (!requestedAny) {
-                onLocationCaptured(enteredName, getBestLastKnownLocation())
-            }
+    @SuppressLint("MissingPermission")
+    private fun fallbackToLastKnownLocation(locationName: String) {
+        try {
+            fusedLocationClient.lastLocation
+                .addOnSuccessListener { gmsLast ->
+                    if (!isCapturingLocation) return@addOnSuccessListener
+                    onLocationCaptured(locationName, gmsLast ?: getBestLastKnownLocation())
+                }
+                .addOnFailureListener {
+                    if (!isCapturingLocation) return@addOnFailureListener
+                    onLocationCaptured(locationName, getBestLastKnownLocation())
+                }
+        } catch (_: Exception) {
+            onLocationCaptured(locationName, getBestLastKnownLocation())
         }
     }
 
@@ -294,6 +350,13 @@ class MainActivity : AppCompatActivity() {
         isCapturingLocation = false
         captureTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         captureTimeoutRunnable = null
+
+        try {
+            gmsCancellationToken?.cancel()
+        } catch (_: Exception) {
+            // Ignore cancellation exceptions.
+        }
+        gmsCancellationToken = null
 
         for (signal in activeSignals) {
             try {
@@ -482,6 +545,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val CAPTURE_TIMEOUT_MS = 7000L
+        private const val CAPTURE_TIMEOUT_MS = 10000L
     }
 }
