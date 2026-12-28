@@ -62,9 +62,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootScrollView: View
     private lateinit var headerContainer: View
     private lateinit var btnQuickLang: TextView
-    private lateinit var btnQuickTheme: TextView
+    private lateinit var btnQuickTheme: View
     private lateinit var btnOpenSettings: View
     private lateinit var cardStatus: MaterialCardView
+    private lateinit var tvStatusDot: TextView
     private lateinit var tvStatusTitle: TextView
     private lateinit var tvStatusCoords: TextView
     private lateinit var btnStopMock: MaterialButton
@@ -169,6 +170,7 @@ class MainActivity : AppCompatActivity() {
         btnQuickTheme = findViewById(R.id.btnQuickTheme)
         btnOpenSettings = findViewById(R.id.btnOpenSettings)
         cardStatus = findViewById(R.id.cardStatus)
+        tvStatusDot = findViewById(R.id.tvStatusDot)
         tvStatusTitle = findViewById(R.id.tvStatusTitle)
         tvStatusCoords = findViewById(R.id.tvStatusCoords)
         btnStopMock = findViewById(R.id.btnStopMock)
@@ -277,15 +279,6 @@ class MainActivity : AppCompatActivity() {
         lastAppliedThemeMode = storage.getThemeMode()
         lastAppliedGlassOpacity = storage.getGlassTransparency()
         ThemeManager.applyFullScreenTheme(this, storage, rootScrollView, headerContainer)
-        updateQuickThemeIcon()
-    }
-
-    private fun updateQuickThemeIcon() {
-        btnQuickTheme.text = when (storage.getThemeMode()) {
-            LocationStorage.THEME_DARK_GLASS -> "✨"
-            LocationStorage.THEME_DARK -> "🌙"
-            else -> "☀"
-        }
     }
 
     private fun handleIncomingIntent(incomingIntent: Intent?) {
@@ -391,7 +384,7 @@ class MainActivity : AppCompatActivity() {
                     sb.append("الموقع المثبّت المطلوب:\n")
                     sb.append("${activeState.name}: ${formatCoordinates(activeState.latitude, activeState.longitude)}\n\n")
                 } else {
-                    sb.append("الحالة الحالية: الموقع الوهمي متوقف\n\n")
+                    sb.append("الحالة الحالية: تثبيت الموقع متوقف\n\n")
                 }
 
                 sb.append("1) GPS النظام:\n")
@@ -414,7 +407,7 @@ class MainActivity : AppCompatActivity() {
                     if (dist[0] > 100f) {
                         sb.append("\n\n⚠ تنبيه: خرائط Google ما زالت تقرأ موقعاً مختلفاً. أوقف 'دقة الموقع من Google' و'البحث عبر Wi-Fi' من إعدادات الموقع في هاتفك.")
                     } else {
-                        sb.append("\n\n✓ ممتاز! خرائط Google وجميع التطبيقات تقرأ الموقع الوهمي بدقة تامة.")
+                        sb.append("\n\n✓ ممتاز! خرائط Google وجميع التطبيقات تقرأ الموقع المثبّت بدقة تامة.")
                     }
                 }
 
@@ -436,7 +429,7 @@ class MainActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             actual.isFromMockProvider
         }
-        val meta = "الدقة: ${actual.accuracy.toInt()}م | العمر: ${ageSec}ث | وهمي: ${if (isMockFlag) "نعم" else "لا"}"
+        val meta = "الدقة: ${actual.accuracy.toInt()}م | العمر: ${ageSec}ث | مثبّت: ${if (isMockFlag) "نعم" else "لا"}"
         if (!activeState.isActive) return "$coords\n$meta"
 
         val results = FloatArray(1)
@@ -1003,7 +996,7 @@ class MainActivity : AppCompatActivity() {
         if (!fineGranted) {
             Toast.makeText(
                 this,
-                "يرجى منح صلاحية الموقع الدقيق (Precise) لتفعيل الموقع الوهمي",
+                "يرجى منح صلاحية الموقع الدقيق (Precise) لتثبيت الموقع",
                 Toast.LENGTH_LONG
             ).show()
             requestRequiredPermissionsIfNeeded()
@@ -1028,17 +1021,16 @@ class MainActivity : AppCompatActivity() {
     private fun refreshUi() {
         updateStatusBanner()
         populateSavedLocations()
-        updateQuickThemeIcon()
     }
 
     private fun updateStatusBanner() {
         val state = storage.getActiveMockState()
         ThemeManager.styleCard(this, cardStatus, storage, isHighlightedActive = state.isActive)
         if (state.isActive) {
-            tvStatusTitle.setTextColor(
-                if (storage.isDarkGlassMode()) Color.parseColor("#6EE7B7")
-                else ContextCompat.getColor(this, R.color.status_active_text)
-            )
+            val activeColor = if (storage.isDarkGlassMode()) Color.parseColor("#6EE7B7")
+            else ContextCompat.getColor(this, R.color.status_active_text)
+            tvStatusDot.setTextColor(Color.parseColor("#10B981"))
+            tvStatusTitle.setTextColor(activeColor)
             tvStatusTitle.text = getString(R.string.status_active_format, state.name)
             val diag = storage.getMockDiagnostic()
             val coordsLine = formatCoordinates(state.latitude, state.longitude)
@@ -1047,7 +1039,9 @@ class MainActivity : AppCompatActivity() {
             btnStopMock.visibility = View.VISIBLE
             btnStopMock.isEnabled = true
         } else {
-            tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.status_inactive_text))
+            val inactiveColor = ContextCompat.getColor(this, R.color.status_inactive_text)
+            tvStatusDot.setTextColor(inactiveColor)
+            tvStatusTitle.setTextColor(inactiveColor)
             tvStatusTitle.text = getString(R.string.status_stopped)
             tvStatusCoords.visibility = View.GONE
             btnStopMock.visibility = View.GONE
@@ -1102,13 +1096,13 @@ class MainActivity : AppCompatActivity() {
             if (isThisActive) {
                 btnActivate.text = getString(R.string.btn_active_now)
                 btnActivate.backgroundTintList =
-                    ContextCompat.getColorStateList(this, R.color.status_active_stroke)
+                    ContextCompat.getColorStateList(this, R.color.danger_red)
             } else {
                 btnActivate.text = getString(R.string.btn_activate)
                 btnActivate.backgroundTintList = ColorStateList.valueOf(palette.primaryColor)
             }
 
-            tvName.text = item.name
+            tvName.text = if (isThisActive) "● ${item.name}" else item.name
             btnFavorite.text = if (item.isFavorite) "★" else "☆"
             tvCoords.text = "${formatCoordinates(item.latitude, item.longitude)}  ↗"
             tvCoords.setOnClickListener {
@@ -1137,7 +1131,14 @@ class MainActivity : AppCompatActivity() {
                 refreshUi()
             }
 
-            btnActivate.setOnClickListener { startMockLocation(item) }
+            // Toggle ON/OFF directly from the location's own button!
+            btnActivate.setOnClickListener {
+                if (isThisActive) {
+                    stopMockLocation()
+                } else {
+                    startMockLocation(item)
+                }
+            }
             btnEdit.setOnClickListener { showEditLocationDialog(item) }
             btnShortcut.setOnClickListener { pinHomeScreenShortcut(item) }
             btnDelete.setOnClickListener {
