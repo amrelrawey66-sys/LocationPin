@@ -45,6 +45,34 @@ object CoordinateParser {
         return null
     }
 
+    fun extractPlaceNameFromHtml(html: String): String? {
+        val patterns = listOf(
+            Regex("""property=["']og:title["']\s+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+            Regex("""content=["']([^"']+)["']\s+property=["']og:title["']""", RegexOption.IGNORE_CASE),
+            Regex("""itemprop=["']name["']\s+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+            Regex("""content=["']([^"']+)["']\s+itemprop=["']name["']""", RegexOption.IGNORE_CASE),
+            Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE)
+        )
+        for (p in patterns) {
+            val raw = p.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val cleaned = raw
+                .replace("&amp;", "&")
+                .replace("&#39;", "'")
+                .replace("&quot;", "\"")
+                .substringBefore(" - Google Maps")
+                .substringBefore(" - خرائط Google")
+                .substringBefore(" ·")
+                .trim()
+            if (cleaned.length in 2..80 &&
+                !cleaned.equals("Google Maps", ignoreCase = true) &&
+                !cleaned.equals("خرائط Google", ignoreCase = true)
+            ) {
+                return cleaned
+            }
+        }
+        return null
+    }
+
     fun extractPlaceNameFromUrl(url: String): String? {
         val patterns = listOf(
             Regex("""/maps/place/([^/@?]+)"""),
@@ -234,6 +262,11 @@ object CoordinateParser {
                     continue
                 }
 
+                // Extract place name from HTML metadata (<meta property="og:title">, <meta itemprop="name">, <title>)
+                if (discoveredName.isNullOrBlank()) {
+                    discoveredName = extractPlaceNameFromHtml(body)
+                }
+
                 parseCoordinatesFromUrlOrHtml(body)?.let { (lat, lon) ->
                     return ParsedLocationResult(lat, lon, discoveredName) to discoveredName
                 }
@@ -245,15 +278,6 @@ object CoordinateParser {
                     currentUrl = embeddedMapsUrl
                     discoveredName = discoveredName ?: extractPlaceNameFromUrl(currentUrl)
                     continue
-                }
-
-                // Extract og:title as place name fallback for Geocoder.
-                if (discoveredName == null) {
-                    val ogTitle = Regex("""property=["']og:title["']\s+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                        .find(body)?.groupValues?.getOrNull(1)?.trim()
-                    if (!ogTitle.isNullOrBlank() && !ogTitle.equals("Google Maps", ignoreCase = true)) {
-                        discoveredName = ogTitle.substringBefore(" ·").trim()
-                    }
                 }
                 break
             } catch (_: Exception) {

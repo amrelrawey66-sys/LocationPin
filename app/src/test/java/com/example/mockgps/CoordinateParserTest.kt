@@ -91,5 +91,8 @@ class CoordinateParserTest {
         assertNotNull(c2)
         assertEquals(29.3334544, c2!!.first, 0.0001)
         assertEquals(48.06730065, c2.second, 0.0001)
+
+        val html3 = """<meta property="og:title" content="The Avenues Mall · Al Rai, Kuwait"><title>The Avenues Mall - Google Maps</title>"""
+        assertEquals("The Avenues Mall", CoordinateParser.extractPlaceNameFromHtml(html3))
     }
 }

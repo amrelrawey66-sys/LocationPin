@@ -592,11 +592,14 @@ class MainActivity : AppCompatActivity() {
                         ParsedLocationResult(lat, lon, placeName)
                     }
                 }
+                val resolvedPlaceName = customName
+                    ?: finalResult?.suggestedName
+                    ?: sharedPlaceName
+                    ?: finalResult?.let { reverseGeocodePlaceName(it.latitude, it.longitude) }
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
                     if (finalResult != null) {
-                        val placeName = customName ?: finalResult.suggestedName ?: sharedPlaceName
-                        commitManualLocation(finalResult.latitude, finalResult.longitude, placeName)
+                        commitManualLocation(finalResult.latitude, finalResult.longitude, resolvedPlaceName)
                     } else {
                         Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
                     }
@@ -631,6 +634,35 @@ class MainActivity : AppCompatActivity() {
             Toast.LENGTH_LONG
         ).show()
         refreshUi()
+    }
+
+    private fun reverseGeocodePlaceName(lat: Double, lon: Double): String? {
+        if (!Geocoder.isPresent()) return null
+        return try {
+            val locale = if (storage.getAppLanguage() == LocationStorage.LANG_EN) Locale.US else Locale("ar")
+            val geocoder = Geocoder(this, locale)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                var name: String? = null
+                val latch = CountDownLatch(1)
+                geocoder.getFromLocation(lat, lon, 1) { list ->
+                    val a = list.firstOrNull()
+                    if (a != null) {
+                        name = listOfNotNull(a.featureName, a.subLocality, a.locality)
+                            .firstOrNull { it.length in 2..50 && !it.matches(Regex("""^\d+$""")) }
+                    }
+                    latch.countDown()
+                }
+                latch.await(4, TimeUnit.SECONDS)
+                name
+            } else {
+                @Suppress("DEPRECATION")
+                val a = geocoder.getFromLocation(lat, lon, 1)?.firstOrNull() ?: return null
+                listOfNotNull(a.featureName, a.subLocality, a.locality)
+                    .firstOrNull { it.length in 2..50 && !it.matches(Regex("""^\d+$""")) }
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun geocodePlaceNameWorldwide(placeName: String): Pair<Double, Double>? {
