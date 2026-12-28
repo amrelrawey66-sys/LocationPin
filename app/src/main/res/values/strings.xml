@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Location Pin</string>
+    <string name="default_location_name">برج حمود</string>
+    <string name="hint_location_name">اسم الموقع (مثال: برج حمود)</string>
+    <string name="btn_capture_location">التقاط وحفظ موقعي الحالي</string>
+    <string name="btn_stop_mock">إيقاف الموقع الوهمي</string>
+    <string name="btn_activate">تفعيل</string>
+    <string name="btn_delete">حذف</string>
+    <string name="btn_developer_options">فتح خيارات المطور</string>
+    <string name="status_stopped">الحالة: متوقف</string>
+    <string name="status_active_format">الحالة: نشط الآن — %1$s</string>
+    <string name="section_capture_title">التقاط موقع جديد</string>
+    <string name="section_saved_title">المواقع المحفوظة</string>
+    <string name="empty_saved_locations">لا توجد مواقع محفوظة بعد. التقط موقعك الحالي للبدء.</string>
+    <string name="toast_stop_mock_first">أوقف الموقع الوهمي أولاً لالتقاط موقعك الحقيقي</string>
+    <string name="toast_select_dev_options">اختر التطبيق من خيارات المطور أولاً</string>
+    <string name="toast_dev_options_fallback">فعّل خيارات المطور أولاً من الإعدادات ثم اختر تطبيق الموقع الوهمي</string>
+    <string name="toast_location_permission_required">يرجى منح صلاحية الموقع الجغرافي للمتابعة</string>
+    <string name="toast_location_saved_format">تم حفظ الموقع: %1$s</string>
+    <string name="toast_location_fetch_failed">تعذر الحصول على الموقع الحالي. تأكد من تفعيل GPS والمحاولة مجدداً</string>
+    <string name="toast_fetching_location">جارٍ التقاط الموقع الحالي…</string>
+    <string name="notification_channel_name">خدمة الموقع المثبت</string>
+    <string name="notification_title_format">الموقع المثبت نشط: %1$s</string>
+</resources>

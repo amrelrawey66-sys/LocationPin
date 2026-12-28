@@ -1,0 +1,383 @@
+package com.example.mockgps
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.provider.Settings
+import android.view.LayoutInflater
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.textfield.TextInputEditText
+import java.util.Locale
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var storage: LocationStorage
+    private lateinit var locationManager: LocationManager
+
+    private lateinit var cardStatus: MaterialCardView
+    private lateinit var tvStatusTitle: TextView
+    private lateinit var tvStatusCoords: TextView
+    private lateinit var btnStopMock: MaterialButton
+    private lateinit var etLocationName: TextInputEditText
+    private lateinit var btnCaptureLocation: MaterialButton
+    private lateinit var tvEmptyList: TextView
+    private lateinit var layoutSavedLocations: LinearLayout
+    private lateinit var btnDeveloperOptions: MaterialButton
+
+    private var activeCancellationSignal: CancellationSignal? = null
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val fineGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        val coarseGranted = results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (!fineGranted && !coarseGranted && !hasLocationPermission()) {
+            Toast.makeText(
+                this,
+                getString(R.string.toast_location_permission_required),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        runOnUiThread {
+            refreshUi()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        storage = LocationStorage(this)
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+
+        cardStatus = findViewById(R.id.cardStatus)
+        tvStatusTitle = findViewById(R.id.tvStatusTitle)
+        tvStatusCoords = findViewById(R.id.tvStatusCoords)
+        btnStopMock = findViewById(R.id.btnStopMock)
+        etLocationName = findViewById(R.id.etLocationName)
+        btnCaptureLocation = findViewById(R.id.btnCaptureLocation)
+        tvEmptyList = findViewById(R.id.tvEmptyList)
+        layoutSavedLocations = findViewById(R.id.layoutSavedLocations)
+        btnDeveloperOptions = findViewById(R.id.btnDeveloperOptions)
+
+        btnCaptureLocation.setOnClickListener {
+            captureCurrentLocation()
+        }
+
+        btnStopMock.setOnClickListener {
+            stopMockLocation()
+        }
+
+        btnDeveloperOptions.setOnClickListener {
+            openDeveloperOptions()
+        }
+
+        requestRequiredPermissionsIfNeeded()
+        refreshUi()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        storage.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+        refreshUi()
+    }
+
+    override fun onStop() {
+        storage.prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
+        activeCancellationSignal?.cancel()
+        activeCancellationSignal = null
+        super.onStop()
+    }
+
+    private fun requestRequiredPermissionsIfNeeded() {
+        val missingPermissions = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            missingPermissions.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            missingPermissions.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            missingPermissions.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        if (missingPermissions.isNotEmpty()) {
+            permissionLauncher.launch(missingPermissions.toTypedArray())
+        }
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        val fineGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return fineGranted || coarseGranted
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun captureCurrentLocation() {
+        if (storage.isMockActive()) {
+            Toast.makeText(
+                this,
+                getString(R.string.toast_stop_mock_first),
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        if (!hasLocationPermission()) {
+            requestRequiredPermissionsIfNeeded()
+            return
+        }
+
+        val enteredName = etLocationName.text?.toString()?.trim()
+            .orEmpty()
+            .ifBlank { getString(R.string.default_location_name) }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            btnCaptureLocation.isEnabled = false
+            Toast.makeText(this, getString(R.string.toast_fetching_location), Toast.LENGTH_SHORT)
+                .show()
+
+            activeCancellationSignal?.cancel()
+            val signal = CancellationSignal()
+            activeCancellationSignal = signal
+
+            val gpsEnabled = isProviderEnabledSafely(LocationManager.GPS_PROVIDER)
+            val networkEnabled = isProviderEnabledSafely(LocationManager.NETWORK_PROVIDER)
+
+            if (gpsEnabled) {
+                locationManager.getCurrentLocation(
+                    LocationManager.GPS_PROVIDER,
+                    signal,
+                    mainExecutor
+                ) { gpsLocation ->
+                    if (gpsLocation != null) {
+                        onLocationCaptured(enteredName, gpsLocation)
+                    } else if (networkEnabled) {
+                        val fallbackSignal = CancellationSignal()
+                        activeCancellationSignal = fallbackSignal
+                        locationManager.getCurrentLocation(
+                            LocationManager.NETWORK_PROVIDER,
+                            fallbackSignal,
+                            mainExecutor
+                        ) { networkLocation ->
+                            onLocationCaptured(
+                                enteredName,
+                                networkLocation ?: getBestLastKnownLocation()
+                            )
+                        }
+                    } else {
+                        onLocationCaptured(enteredName, getBestLastKnownLocation())
+                    }
+                }
+            } else if (networkEnabled) {
+                locationManager.getCurrentLocation(
+                    LocationManager.NETWORK_PROVIDER,
+                    signal,
+                    mainExecutor
+                ) { networkLocation ->
+                    onLocationCaptured(enteredName, networkLocation ?: getBestLastKnownLocation())
+                }
+            } else {
+                onLocationCaptured(enteredName, getBestLastKnownLocation())
+            }
+        } else {
+            val location = getBestLastKnownLocation()
+            onLocationCaptured(enteredName, location)
+        }
+    }
+
+    private fun onLocationCaptured(locationName: String, location: Location?) {
+        btnCaptureLocation.isEnabled = true
+        activeCancellationSignal = null
+
+        if (location == null) {
+            Toast.makeText(
+                this,
+                getString(R.string.toast_location_fetch_failed),
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        storage.saveOrUpdateLocation(locationName, location.latitude, location.longitude)
+        Toast.makeText(
+            this,
+            getString(R.string.toast_location_saved_format, locationName),
+            Toast.LENGTH_SHORT
+        ).show()
+        refreshUi()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun getBestLastKnownLocation(): Location? {
+        val providers = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER
+        )
+        var bestLocation: Location? = null
+        for (provider in providers) {
+            val loc = try {
+                locationManager.getLastKnownLocation(provider)
+            } catch (_: SecurityException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+            if (loc != null && (bestLocation == null || loc.time > bestLocation.time)) {
+                bestLocation = loc
+            }
+        }
+        return bestLocation
+    }
+
+    private fun isProviderEnabledSafely(provider: String): Boolean {
+        return try {
+            locationManager.isProviderEnabled(provider)
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
+    private fun startMockLocation(location: SavedLocation) {
+        if (!hasLocationPermission()) {
+            requestRequiredPermissionsIfNeeded()
+            return
+        }
+
+        val serviceIntent = Intent(this, MockLocationService::class.java).apply {
+            putExtra(MockLocationService.EXTRA_LOCATION_ID, location.id)
+            putExtra(MockLocationService.EXTRA_NAME, location.name)
+            putExtra(MockLocationService.EXTRA_LAT, location.latitude)
+            putExtra(MockLocationService.EXTRA_LON, location.longitude)
+        }
+        ContextCompat.startForegroundService(this, serviceIntent)
+    }
+
+    private fun stopMockLocation() {
+        stopService(Intent(this, MockLocationService::class.java))
+        storage.clearActiveMock()
+        refreshUi()
+    }
+
+    private fun openDeveloperOptions() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(
+                this,
+                getString(R.string.toast_dev_options_fallback),
+                Toast.LENGTH_LONG
+            ).show()
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (_: Exception) {
+                // Ignore if Settings cannot be opened.
+            }
+        }
+    }
+
+    private fun refreshUi() {
+        updateStatusBanner()
+        populateSavedLocations()
+    }
+
+    private fun updateStatusBanner() {
+        val state = storage.getActiveMockState()
+        if (state.isActive) {
+            cardStatus.setCardBackgroundColor(ContextCompat.getColor(this, R.color.status_active_bg))
+            cardStatus.strokeColor = ContextCompat.getColor(this, R.color.status_active_stroke)
+            tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.status_active_text))
+            tvStatusTitle.text = getString(R.string.status_active_format, state.name)
+            tvStatusCoords.text = formatCoordinates(state.latitude, state.longitude)
+            tvStatusCoords.visibility = View.VISIBLE
+            btnStopMock.visibility = View.VISIBLE
+            btnStopMock.isEnabled = true
+        } else {
+            cardStatus.setCardBackgroundColor(
+                ContextCompat.getColor(this, R.color.status_inactive_bg)
+            )
+            cardStatus.strokeColor = ContextCompat.getColor(this, R.color.status_inactive_stroke)
+            tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.status_inactive_text))
+            tvStatusTitle.text = getString(R.string.status_stopped)
+            tvStatusCoords.visibility = View.GONE
+            btnStopMock.visibility = View.GONE
+            btnStopMock.isEnabled = false
+        }
+    }
+
+    private fun populateSavedLocations() {
+        val locations = storage.getSavedLocations()
+
+        layoutSavedLocations.removeAllViews()
+        if (locations.isEmpty()) {
+            tvEmptyList.visibility = View.VISIBLE
+            return
+        }
+
+        tvEmptyList.visibility = View.GONE
+        val inflater = LayoutInflater.from(this)
+        for (item in locations) {
+            val itemView = inflater.inflate(R.layout.item_saved_location, layoutSavedLocations, false)
+            val tvName = itemView.findViewById<TextView>(R.id.tvItemName)
+            val tvCoords = itemView.findViewById<TextView>(R.id.tvItemCoords)
+            val btnActivate = itemView.findViewById<MaterialButton>(R.id.btnActivate)
+            val btnDelete = itemView.findViewById<MaterialButton>(R.id.btnDelete)
+
+            tvName.text = item.name
+            tvCoords.text = formatCoordinates(item.latitude, item.longitude)
+
+            btnActivate.setOnClickListener {
+                startMockLocation(item)
+            }
+
+            btnDelete.setOnClickListener {
+                val currentActive = storage.getActiveMockState()
+                if (currentActive.isActive && currentActive.locationId == item.id) {
+                    stopMockLocation()
+                }
+                storage.deleteLocation(item.id)
+                refreshUi()
+            }
+
+            layoutSavedLocations.addView(itemView)
+        }
+    }
+
+    private fun formatCoordinates(latitude: Double, longitude: Double): String {
+        return String.format(Locale.US, "%.6f, %.6f", latitude, longitude)
+    }
+}

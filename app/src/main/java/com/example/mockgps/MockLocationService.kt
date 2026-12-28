@@ -1,0 +1,267 @@
+package com.example.mockgps
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.location.Criteria
+import android.location.Location
+import android.location.LocationManager
+import android.location.provider.ProviderProperties
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import java.util.Locale
+
+class MockLocationService : Service() {
+
+    private lateinit var locationManager: LocationManager
+    private lateinit var storage: LocationStorage
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var activeLat: Double = 0.0
+    private var activeLon: Double = 0.0
+    private var isProviderRegistered: Boolean = false
+
+    private val mockRunnable = object : Runnable {
+        override fun run() {
+            try {
+                injectMockLocation(activeLat, activeLon)
+                handler.postDelayed(this, UPDATE_INTERVAL_MS)
+            } catch (_: SecurityException) {
+                notifyDeveloperOptionsRequired()
+                storage.clearActiveMock()
+                stopSelf()
+            } catch (_: IllegalArgumentException) {
+                try {
+                    setupTestProvider()
+                    injectMockLocation(activeLat, activeLon)
+                    handler.postDelayed(this, UPDATE_INTERVAL_MS)
+                } catch (_: SecurityException) {
+                    notifyDeveloperOptionsRequired()
+                    storage.clearActiveMock()
+                    stopSelf()
+                } catch (_: Exception) {
+                    storage.clearActiveMock()
+                    stopSelf()
+                }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        storage = LocationStorage(this)
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val locationId: String
+        val locationName: String
+        val latitude: Double
+        val longitude: Double
+
+        if (intent != null && intent.hasExtra(EXTRA_LAT) && intent.hasExtra(EXTRA_LON)) {
+            locationId = intent.getStringExtra(EXTRA_LOCATION_ID).orEmpty()
+            locationName = intent.getStringExtra(EXTRA_NAME)
+                .orEmpty()
+                .ifBlank { LocationStorage.DEFAULT_LOCATION_NAME }
+            latitude = intent.getDoubleExtra(EXTRA_LAT, 0.0)
+            longitude = intent.getDoubleExtra(EXTRA_LON, 0.0)
+        } else {
+            val savedState = storage.getActiveMockState()
+            if (!savedState.isActive) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            locationId = savedState.locationId
+            locationName = savedState.name.ifBlank { LocationStorage.DEFAULT_LOCATION_NAME }
+            latitude = savedState.latitude
+            longitude = savedState.longitude
+        }
+
+        val notification = buildNotification(locationName, latitude, longitude)
+        val foregroundServiceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        } else {
+            0
+        }
+
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, foregroundServiceType)
+        } catch (_: SecurityException) {
+            storage.clearActiveMock()
+            Toast.makeText(
+                applicationContext,
+                getString(R.string.toast_location_permission_required),
+                Toast.LENGTH_LONG
+            ).show()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        try {
+            setupTestProvider()
+            activeLat = latitude
+            activeLon = longitude
+            storage.setActiveMock(locationId, locationName, latitude, longitude)
+            handler.removeCallbacks(mockRunnable)
+            handler.post(mockRunnable)
+        } catch (_: SecurityException) {
+            storage.clearActiveMock()
+            notifyDeveloperOptionsRequired()
+            stopSelf()
+            return START_NOT_STICKY
+        } catch (_: Exception) {
+            storage.clearActiveMock()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        storage.clearActiveMock()
+        removeTestProviderSafely()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun setupTestProvider() {
+        try {
+            locationManager.removeTestProvider(LocationManager.GPS_PROVIDER)
+        } catch (_: IllegalArgumentException) {
+            // Provider was not registered as a test provider yet.
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val properties = ProviderProperties.Builder()
+                .setHasAltitudeSupport(true)
+                .setHasSpeedSupport(true)
+                .setHasBearingSupport(true)
+                .setPowerUsage(ProviderProperties.POWER_USAGE_LOW)
+                .setAccuracy(ProviderProperties.ACCURACY_FINE)
+                .build()
+            locationManager.addTestProvider(LocationManager.GPS_PROVIDER, properties)
+        } else {
+            @Suppress("DEPRECATION")
+            locationManager.addTestProvider(
+                LocationManager.GPS_PROVIDER,
+                false,
+                false,
+                false,
+                false,
+                true,
+                true,
+                true,
+                Criteria.POWER_LOW,
+                Criteria.ACCURACY_FINE
+            )
+        }
+
+        locationManager.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true)
+        isProviderRegistered = true
+    }
+
+    private fun injectMockLocation(latitude: Double, longitude: Double) {
+        val mockLocation = Location(LocationManager.GPS_PROVIDER).apply {
+            this.latitude = latitude
+            this.longitude = longitude
+            altitude = 0.0
+            accuracy = 1.0f
+            speed = 0.0f
+            bearing = 0.0f
+            time = System.currentTimeMillis()
+            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                verticalAccuracyMeters = 1.0f
+                speedAccuracyMetersPerSecond = 0.1f
+                bearingAccuracyDegrees = 0.1f
+            }
+        }
+        locationManager.setTestProviderLocation(LocationManager.GPS_PROVIDER, mockLocation)
+    }
+
+    private fun removeTestProviderSafely() {
+        if (!isProviderRegistered) return
+        try {
+            locationManager.setTestProviderEnabled(LocationManager.GPS_PROVIDER, false)
+            locationManager.removeTestProvider(LocationManager.GPS_PROVIDER)
+        } catch (_: SecurityException) {
+            // Ignored when mock permission is revoked.
+        } catch (_: IllegalArgumentException) {
+            // Ignored if provider is already removed.
+        } finally {
+            isProviderRegistered = false
+        }
+    }
+
+    private fun notifyDeveloperOptionsRequired() {
+        handler.post {
+            Toast.makeText(
+                applicationContext,
+                getString(R.string.toast_select_dev_options),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val notificationManager =
+                getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            notificationManager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(name: String, latitude: Double, longitude: Double): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val coordsText = String.format(Locale.US, "%.6f, %.6f", latitude, longitude)
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_location_pin)
+            .setContentTitle(getString(R.string.notification_title_format, name))
+            .setContentText(coordsText)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pendingIntent)
+            .build()
+    }
+
+    companion object {
+        const val NOTIFICATION_ID = 101
+        private const val CHANNEL_ID = "location_pin_mock_channel"
+        private const val UPDATE_INTERVAL_MS = 1000L
+
+        const val EXTRA_LOCATION_ID = "extra_location_id"
+        const val EXTRA_NAME = "extra_name"
+        const val EXTRA_LAT = "extra_lat"
+        const val EXTRA_LON = "extra_lon"
+    }
+}
