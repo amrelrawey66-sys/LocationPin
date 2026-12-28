@@ -53,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnCaptureLocation: MaterialButton
     private lateinit var etManualCoords: TextInputEditText
     private lateinit var btnSaveManual: MaterialButton
+    private lateinit var tvSavedHeader: TextView
     private lateinit var tvEmptyList: TextView
     private lateinit var layoutSavedLocations: LinearLayout
     private lateinit var btnDeveloperOptions: MaterialButton
@@ -108,6 +109,7 @@ class MainActivity : AppCompatActivity() {
         btnCaptureLocation = findViewById(R.id.btnCaptureLocation)
         etManualCoords = findViewById(R.id.etManualCoords)
         btnSaveManual = findViewById(R.id.btnSaveManual)
+        tvSavedHeader = findViewById(R.id.tvSavedHeader)
         tvEmptyList = findViewById(R.id.tvEmptyList)
         layoutSavedLocations = findViewById(R.id.layoutSavedLocations)
         btnDeveloperOptions = findViewById(R.id.btnDeveloperOptions)
@@ -208,10 +210,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         val urlInText = extractFirstUrl(raw)
+        val sharedPlaceName = extractPlaceNameFromShareText(raw)
         if (urlInText != null) {
             val fromUrl = parseCoordinatesFromUrlOrHtml(urlInText)
             if (fromUrl != null) {
-                commitManualLocation(fromUrl.first, fromUrl.second)
+                val urlName = extractPlaceNameFromUrl(urlInText) ?: sharedPlaceName
+                commitManualLocation(fromUrl.first, fromUrl.second, urlName)
                 return
             }
             // Short link (e.g., https://maps.app.goo.gl/...) — resolve redirects in background.
@@ -224,7 +228,8 @@ class MainActivity : AppCompatActivity() {
                     if (isFinishing || isDestroyed) return@post
                     btnSaveManual.isEnabled = true
                     if (resolved != null) {
-                        commitManualLocation(resolved.first, resolved.second)
+                        val placeName = resolved.third ?: sharedPlaceName
+                        commitManualLocation(resolved.first, resolved.second, placeName)
                     } else {
                         Toast.makeText(
                             this,
@@ -243,33 +248,61 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        commitManualLocation(parsed.first, parsed.second)
+        commitManualLocation(parsed.first, parsed.second, sharedPlaceName)
     }
 
-    private fun commitManualLocation(lat: Double, lon: Double) {
-        val enteredName = etLocationName.text?.toString()?.trim()
-            .orEmpty()
-            .ifBlank { getString(R.string.default_location_name) }
+    private fun commitManualLocation(lat: Double, lon: Double, suggestedName: String? = null) {
+        val typedName = etLocationName.text?.toString()?.trim().orEmpty()
+        val hasSavedLocations = storage.getSavedLocations().isNotEmpty()
+        val effectiveName = when {
+            typedName.isNotEmpty() && !(hasSavedLocations && typedName == LocationStorage.DEFAULT_LOCATION_NAME && !suggestedName.isNullOrBlank()) -> typedName
+            !suggestedName.isNullOrBlank() -> suggestedName
+            else -> typedName
+        }
 
-        storage.saveOrUpdateLocation(enteredName, lat, lon)
+        val saved = storage.saveOrUpdateLocation(effectiveName, lat, lon)
         etManualCoords.setText("")
+        etLocationName.setText("")
         hideKeyboard()
         Toast.makeText(
             this,
-            "${getString(R.string.toast_location_saved_format, enteredName)} (${formatCoordinates(lat, lon)})",
+            "${getString(R.string.toast_location_saved_format, saved.name)} (${formatCoordinates(lat, lon)})",
             Toast.LENGTH_LONG
         ).show()
         refreshUi()
+    }
+
+    private fun extractPlaceNameFromShareText(text: String): String? {
+        val beforeUrl = text.substringBefore("http://").substringBefore("https://").trim()
+        val firstLine = beforeUrl.lines().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        if (firstLine.length in 2..60 && !firstLine.matches(Regex("""^[-+0-9.,°\s'"NSEWnsew]+$"""))) {
+            return firstLine
+        }
+        return null
+    }
+
+    private fun extractPlaceNameFromUrl(url: String): String? {
+        val m = Regex("""/maps/place/([^/@?]+)""").find(url) ?: return null
+        val decoded = try {
+            URLDecoder.decode(m.groupValues[1].replace('+', ' '), "UTF-8").trim()
+        } catch (_: Exception) {
+            ""
+        }
+        return decoded.takeIf { it.length in 2..60 }
     }
 
     private fun extractFirstUrl(text: String): String? {
         return Regex("""https?://\S+""").find(text)?.value?.trimEnd(')', ']', '.', ',', ';')
     }
 
-    private fun resolveCoordinatesFromShortUrl(initialUrl: String): Pair<Double, Double>? {
+    private fun resolveCoordinatesFromShortUrl(initialUrl: String): Triple<Double, Double, String?>? {
         var currentUrl = initialUrl
+        var discoveredName: String? = extractPlaceNameFromUrl(initialUrl)
         for (hop in 0 until 8) {
-            parseCoordinatesFromUrlOrHtml(currentUrl)?.let { return it }
+            discoveredName = discoveredName ?: extractPlaceNameFromUrl(currentUrl)
+            parseCoordinatesFromUrlOrHtml(currentUrl)?.let {
+                return Triple(it.first, it.second, discoveredName)
+            }
 
             var conn: HttpURLConnection? = null
             try {
@@ -287,7 +320,10 @@ class MainActivity : AppCompatActivity() {
                 if (code in 300..399) {
                     val locationHeader = conn.getHeaderField("Location") ?: break
                     currentUrl = URL(URL(currentUrl), locationHeader).toString()
-                    parseCoordinatesFromUrlOrHtml(currentUrl)?.let { return it }
+                    discoveredName = discoveredName ?: extractPlaceNameFromUrl(currentUrl)
+                    parseCoordinatesFromUrlOrHtml(currentUrl)?.let {
+                        return Triple(it.first, it.second, discoveredName)
+                    }
                     continue
                 }
 
@@ -296,7 +332,9 @@ class MainActivity : AppCompatActivity() {
                     val read = reader.read(buffer)
                     if (read > 0) String(buffer, 0, read) else ""
                 }
-                parseCoordinatesFromUrlOrHtml(body)?.let { return it }
+                parseCoordinatesFromUrlOrHtml(body)?.let {
+                    return Triple(it.first, it.second, discoveredName)
+                }
                 break
             } catch (_: Exception) {
                 break
@@ -304,7 +342,9 @@ class MainActivity : AppCompatActivity() {
                 conn?.disconnect()
             }
         }
-        return parseCoordinatesFromUrlOrHtml(currentUrl)
+        return parseCoordinatesFromUrlOrHtml(currentUrl)?.let {
+            Triple(it.first, it.second, discoveredName)
+        }
     }
 
     private fun parseCoordinatesFromUrlOrHtml(text: String): Pair<Double, Double>? {
@@ -608,10 +648,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        storage.saveOrUpdateLocation(locationName, location.latitude, location.longitude)
+        val saved = storage.saveOrUpdateLocation(locationName, location.latitude, location.longitude)
+        etLocationName.setText("")
         Toast.makeText(
             this,
-            getString(R.string.toast_location_saved_format, locationName),
+            getString(R.string.toast_location_saved_format, saved.name),
             Toast.LENGTH_SHORT
         ).show()
         refreshUi()
@@ -721,6 +762,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun populateSavedLocations() {
         val locations = storage.getSavedLocations()
+        val activeState = storage.getActiveMockState()
+
+        tvSavedHeader.text = if (locations.isEmpty()) {
+            getString(R.string.section_saved_title)
+        } else {
+            getString(R.string.section_saved_title_count, locations.size)
+        }
 
         layoutSavedLocations.removeAllViews()
         if (locations.isEmpty()) {
@@ -732,10 +780,26 @@ class MainActivity : AppCompatActivity() {
         val inflater = LayoutInflater.from(this)
         for (item in locations) {
             val itemView = inflater.inflate(R.layout.item_saved_location, layoutSavedLocations, false)
+            val card = itemView as MaterialCardView
             val tvName = itemView.findViewById<TextView>(R.id.tvItemName)
             val tvCoords = itemView.findViewById<TextView>(R.id.tvItemCoords)
             val btnActivate = itemView.findViewById<MaterialButton>(R.id.btnActivate)
             val btnDelete = itemView.findViewById<MaterialButton>(R.id.btnDelete)
+
+            val isThisActive = activeState.isActive && activeState.locationId == item.id
+            if (isThisActive) {
+                card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.status_active_bg))
+                card.strokeColor = ContextCompat.getColor(this, R.color.status_active_stroke)
+                btnActivate.text = getString(R.string.btn_active_now)
+                btnActivate.backgroundTintList =
+                    ContextCompat.getColorStateList(this, R.color.status_active_text)
+            } else {
+                card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_surface))
+                card.strokeColor = ContextCompat.getColor(this, R.color.card_stroke)
+                btnActivate.text = getString(R.string.btn_activate)
+                btnActivate.backgroundTintList =
+                    ContextCompat.getColorStateList(this, R.color.primary_blue)
+            }
 
             tvName.text = item.name
             tvCoords.text = formatCoordinates(item.latitude, item.longitude)

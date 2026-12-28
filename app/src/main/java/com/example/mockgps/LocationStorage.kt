@@ -59,36 +59,43 @@ class LocationStorage(context: Context) {
     }
 
     fun saveOrUpdateLocation(name: String, latitude: Double, longitude: Double): SavedLocation {
-        val cleanName = name.trim().ifBlank { DEFAULT_LOCATION_NAME }
         val now = System.currentTimeMillis()
         val list = getSavedLocations().toMutableList()
-        val existingIndex = list.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
+        val existingNames = list.map { it.name.lowercase() }.toSet()
 
-        val savedItem = if (existingIndex >= 0) {
-            val existing = list[existingIndex]
-            val updated = existing.copy(
-                name = cleanName,
-                latitude = latitude,
-                longitude = longitude,
-                timestamp = now
-            )
-            list.removeAt(existingIndex)
-            list.add(0, updated)
-            updated
-        } else {
-            val created = SavedLocation(
-                id = UUID.randomUUID().toString(),
-                name = cleanName,
-                latitude = latitude,
-                longitude = longitude,
-                timestamp = now
-            )
-            list.add(0, created)
-            created
+        val requestedName = name.trim()
+        val finalName = when {
+            requestedName.isEmpty() -> {
+                if (!existingNames.contains(DEFAULT_LOCATION_NAME.lowercase())) {
+                    DEFAULT_LOCATION_NAME
+                } else {
+                    var idx = list.size + 1
+                    while (existingNames.contains("موقع $idx")) {
+                        idx++
+                    }
+                    "موقع $idx"
+                }
+            }
+            !existingNames.contains(requestedName.lowercase()) -> requestedName
+            else -> {
+                var suffix = 2
+                while (existingNames.contains("$requestedName ($suffix)".lowercase())) {
+                    suffix++
+                }
+                "$requestedName ($suffix)"
+            }
         }
 
+        val created = SavedLocation(
+            id = UUID.randomUUID().toString(),
+            name = finalName,
+            latitude = latitude,
+            longitude = longitude,
+            timestamp = now
+        )
+        list.add(0, created)
         persistLocations(list)
-        return savedItem
+        return created
     }
 
     fun deleteLocation(id: String) {

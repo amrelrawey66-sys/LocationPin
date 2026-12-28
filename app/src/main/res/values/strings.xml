@@ -6,12 +6,15 @@
     <string name="btn_capture_location">التقاط وحفظ موقعي الحالي</string>
     <string name="btn_stop_mock">إيقاف الموقع الوهمي</string>
     <string name="btn_activate">تفعيل</string>
+    <string name="btn_active_now">نشط الآن</string>
     <string name="btn_delete">حذف</string>
     <string name="btn_developer_options">فتح خيارات المطور</string>
     <string name="status_stopped">الحالة: متوقف</string>
     <string name="status_active_format">الحالة: نشط الآن — %1$s</string>
-    <string name="section_capture_title">التقاط موقع جديد</string>
+    <string name="section_capture_title">إضافة موقع جديد</string>
     <string name="section_saved_title">المواقع المحفوظة</string>
+    <string name="section_saved_title_count">المواقع المحفوظة (%1$d)</string>
+    <string name="auto_location_name_format">موقع %1$d</string>
     <string name="empty_saved_locations">لا توجد مواقع محفوظة بعد. التقط موقعك الحالي للبدء.</string>
     <string name="toast_stop_mock_first">أوقف الموقع الوهمي أولاً لالتقاط موقعك الحقيقي</string>
     <string name="toast_select_dev_options">اختر التطبيق من خيارات المطور أولاً</string>

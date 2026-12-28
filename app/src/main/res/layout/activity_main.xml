@@ -153,6 +153,7 @@
 
         <!-- Saved Locations Header -->
         <TextView
+            android:id="@+id/tvSavedHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
