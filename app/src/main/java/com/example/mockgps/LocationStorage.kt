@@ -12,7 +12,8 @@ data class SavedLocation(
     val name: String,
     val latitude: Double,
     val longitude: Double,
-    val timestamp: Long
+    val timestamp: Long,
+    val isFavorite: Boolean = false
 )
 
 data class ActiveMockState(
@@ -42,20 +43,29 @@ class LocationStorage(context: Context) {
                 val lon = obj.optDouble(FIELD_LONGITUDE, Double.NaN)
                 if (lat.isNaN() || lon.isNaN()) continue
                 val timestamp = obj.optLong(FIELD_TIMESTAMP, System.currentTimeMillis())
+                val isFavorite = obj.optBoolean(FIELD_FAVORITE, false)
                 result.add(
                     SavedLocation(
                         id = id,
                         name = name,
                         latitude = lat,
                         longitude = lon,
-                        timestamp = timestamp
+                        timestamp = timestamp,
+                        isFavorite = isFavorite
                     )
                 )
             }
         } catch (_: JSONException) {
             return emptyList()
         }
-        return result
+        return result.sortedWith(
+            compareByDescending<SavedLocation> { it.isFavorite }
+                .thenByDescending { it.timestamp }
+        )
+    }
+
+    fun findLocationById(id: String): SavedLocation? {
+        return getSavedLocations().firstOrNull { it.id == id }
     }
 
     fun saveOrUpdateLocation(name: String, latitude: Double, longitude: Double): SavedLocation {
@@ -91,16 +101,81 @@ class LocationStorage(context: Context) {
             name = finalName,
             latitude = latitude,
             longitude = longitude,
-            timestamp = now
+            timestamp = now,
+            isFavorite = false
         )
         list.add(0, created)
         persistLocations(list)
         return created
     }
 
+    fun updateExistingLocation(id: String, newName: String, newLat: Double, newLon: Double): SavedLocation? {
+        val list = getSavedLocations().toMutableList()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx < 0) return null
+        val old = list[idx]
+        val updated = old.copy(
+            name = newName.trim().ifBlank { old.name },
+            latitude = newLat,
+            longitude = newLon,
+            timestamp = System.currentTimeMillis()
+        )
+        list[idx] = updated
+        persistLocations(list)
+        return updated
+    }
+
+    fun toggleFavorite(id: String): Boolean {
+        val list = getSavedLocations().toMutableList()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx < 0) return false
+        val newFav = !list[idx].isFavorite
+        list[idx] = list[idx].copy(isFavorite = newFav)
+        persistLocations(list)
+        return newFav
+    }
+
     fun deleteLocation(id: String) {
         val updated = getSavedLocations().filterNot { it.id == id }
         persistLocations(updated)
+    }
+
+    fun exportLocationsJson(): String {
+        return serializeLocations(getSavedLocations())
+    }
+
+    fun importLocationsJson(json: String): Int {
+        val existing = getSavedLocations().toMutableList()
+        val existingIds = existing.map { it.id }.toMutableSet()
+        var importedCount = 0
+        val array = JSONArray(json)
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val name = obj.optString(FIELD_NAME, "").trim()
+            val lat = obj.optDouble(FIELD_LATITUDE, Double.NaN)
+            val lon = obj.optDouble(FIELD_LONGITUDE, Double.NaN)
+            if (name.isEmpty() || lat.isNaN() || lon.isNaN()) continue
+            var id = obj.optString(FIELD_ID, "")
+            if (id.isBlank() || existingIds.contains(id)) {
+                id = UUID.randomUUID().toString()
+            }
+            existingIds.add(id)
+            existing.add(
+                SavedLocation(
+                    id = id,
+                    name = name,
+                    latitude = lat,
+                    longitude = lon,
+                    timestamp = obj.optLong(FIELD_TIMESTAMP, System.currentTimeMillis()),
+                    isFavorite = obj.optBoolean(FIELD_FAVORITE, false)
+                )
+            )
+            importedCount++
+        }
+        if (importedCount > 0) {
+            persistLocations(existing)
+        }
+        return importedCount
     }
 
     fun isMockActive(): Boolean {
@@ -114,6 +189,11 @@ class LocationStorage(context: Context) {
             .putString(KEY_ACTIVE_NAME, name)
             .putLong(KEY_ACTIVE_LAT, java.lang.Double.doubleToRawLongBits(latitude))
             .putLong(KEY_ACTIVE_LON, java.lang.Double.doubleToRawLongBits(longitude))
+            // Also remember last used location for Quick Settings Tile & Auto-Start on Boot.
+            .putString(KEY_LAST_LOCATION_ID, locationId)
+            .putString(KEY_LAST_NAME, name)
+            .putLong(KEY_LAST_LAT, java.lang.Double.doubleToRawLongBits(latitude))
+            .putLong(KEY_LAST_LON, java.lang.Double.doubleToRawLongBits(longitude))
             .apply()
     }
 
@@ -151,7 +231,34 @@ class LocationStorage(context: Context) {
         )
     }
 
-    private fun persistLocations(locations: List<SavedLocation>) {
+    fun getLastUsedLocation(): SavedLocation? {
+        val lastName = prefs.getString(KEY_LAST_NAME, null)
+        if (!lastName.isNullOrBlank()) {
+            val id = prefs.getString(KEY_LAST_LOCATION_ID, "") ?: ""
+            val lat = java.lang.Double.longBitsToDouble(
+                prefs.getLong(KEY_LAST_LAT, java.lang.Double.doubleToRawLongBits(0.0))
+            )
+            val lon = java.lang.Double.longBitsToDouble(
+                prefs.getLong(KEY_LAST_LON, java.lang.Double.doubleToRawLongBits(0.0))
+            )
+            return SavedLocation(id = id, name = lastName, latitude = lat, longitude = lon, timestamp = 0L)
+        }
+        return getSavedLocations().firstOrNull()
+    }
+
+    fun isNaturalDriftEnabled(): Boolean = prefs.getBoolean(KEY_NATURAL_DRIFT, true)
+
+    fun setNaturalDriftEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NATURAL_DRIFT, enabled).apply()
+    }
+
+    fun isAutoStartOnBootEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_START_BOOT, false)
+
+    fun setAutoStartOnBootEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_START_BOOT, enabled).apply()
+    }
+
+    private fun serializeLocations(locations: List<SavedLocation>): String {
         val array = JSONArray()
         for (item in locations) {
             val obj = JSONObject().apply {
@@ -160,10 +267,15 @@ class LocationStorage(context: Context) {
                 put(FIELD_LATITUDE, item.latitude)
                 put(FIELD_LONGITUDE, item.longitude)
                 put(FIELD_TIMESTAMP, item.timestamp)
+                put(FIELD_FAVORITE, item.isFavorite)
             }
             array.put(obj)
         }
-        prefs.edit().putString(KEY_SAVED_LOCATIONS, array.toString()).apply()
+        return array.toString(2)
+    }
+
+    private fun persistLocations(locations: List<SavedLocation>) {
+        prefs.edit().putString(KEY_SAVED_LOCATIONS, serializeLocations(locations)).apply()
     }
 
     companion object {
@@ -177,11 +289,20 @@ class LocationStorage(context: Context) {
         const val KEY_ACTIVE_LON = "active_lon"
         const val KEY_MOCK_DIAGNOSTIC = "mock_diagnostic"
 
+        private const val KEY_LAST_LOCATION_ID = "last_location_id"
+        private const val KEY_LAST_NAME = "last_name"
+        private const val KEY_LAST_LAT = "last_lat"
+        private const val KEY_LAST_LON = "last_lon"
+
+        private const val KEY_NATURAL_DRIFT = "natural_drift_enabled"
+        private const val KEY_AUTO_START_BOOT = "auto_start_boot_enabled"
+
         private const val FIELD_ID = "id"
         private const val FIELD_NAME = "name"
         private const val FIELD_LATITUDE = "latitude"
         private const val FIELD_LONGITUDE = "longitude"
         private const val FIELD_TIMESTAMP = "timestamp"
+        private const val FIELD_FAVORITE = "is_favorite"
 
         const val DEFAULT_LOCATION_NAME = "برج حمود"
     }

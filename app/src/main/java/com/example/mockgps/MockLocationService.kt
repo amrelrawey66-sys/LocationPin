@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -19,12 +20,14 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
 import java.util.Locale
+import kotlin.random.Random
 
 class MockLocationService : Service() {
 
@@ -36,7 +39,6 @@ class MockLocationService : Service() {
     private var activeLat: Double = 0.0
     private var activeLon: Double = 0.0
     private var gmsMockEnabled: Boolean = false
-    private var gmsLastError: String = ""
     private val registeredProviders = mutableSetOf<String>()
 
     private val mockRunnable = object : Runnable {
@@ -65,6 +67,12 @@ class MockLocationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            storage.clearActiveMock()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         val locationId: String
         val locationName: String
         val latitude: Double
@@ -116,6 +124,7 @@ class MockLocationService : Service() {
             enableFusedMockModeSafely()
             storage.setActiveMock(locationId, locationName, latitude, longitude)
             updateDiagnosticStatus()
+            requestTileRefresh()
             handler.removeCallbacks(mockRunnable)
             handler.post(mockRunnable)
             handler.post {
@@ -145,16 +154,26 @@ class MockLocationService : Service() {
         storage.clearActiveMock()
         disableFusedMockModeSafely()
         removeTestProvidersSafely()
+        requestTileRefresh()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun requestTileRefresh() {
+        try {
+            TileService.requestListeningState(
+                this,
+                ComponentName(this, MockLocationTileService::class.java)
+            )
+        } catch (_: Exception) {
+            // Ignore if QS tile is not added.
+        }
+    }
+
     private fun setupTestProviders() {
-        // Primary GPS provider must succeed (throws SecurityException if not selected in Developer Options).
         registerSingleTestProvider(LocationManager.GPS_PROVIDER)
 
-        // Also mock NETWORK_PROVIDER for full app & browser coverage.
         try {
             registerSingleTestProvider(LocationManager.NETWORK_PROVIDER)
         } catch (_: Exception) {
@@ -216,18 +235,15 @@ class MockLocationService : Service() {
             fusedLocationClient.setMockMode(true)
                 .addOnSuccessListener {
                     gmsMockEnabled = true
-                    gmsLastError = ""
                     updateDiagnosticStatus()
                     injectGmsLocationNow(activeLat, activeLon)
                 }
-                .addOnFailureListener { e ->
+                .addOnFailureListener {
                     gmsMockEnabled = false
-                    gmsLastError = e.localizedMessage ?: "GMS failed"
                     updateDiagnosticStatus()
                 }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             gmsMockEnabled = false
-            gmsLastError = e.localizedMessage ?: "GMS exception"
             updateDiagnosticStatus()
         }
     }
@@ -248,18 +264,18 @@ class MockLocationService : Service() {
     private fun injectMockLocations(latitude: Double, longitude: Double) {
         val nowMillis = System.currentTimeMillis()
         val nowNanos = SystemClock.elapsedRealtimeNanos()
+        val (injectLat, injectLon) = applyNaturalDriftIfEnabled(latitude, longitude)
 
         for (provider in registeredProviders.toList()) {
             try {
-                val mockLocation = buildMockLocation(provider, latitude, longitude, nowMillis, nowNanos)
+                val mockLocation = buildMockLocation(provider, injectLat, injectLon, nowMillis, nowNanos)
                 locationManager.setTestProviderLocation(provider, mockLocation)
             } catch (se: SecurityException) {
                 if (provider == LocationManager.GPS_PROVIDER) throw se
             } catch (_: IllegalArgumentException) {
-                // Re-register this provider if removed externally.
                 try {
                     registerSingleTestProvider(provider)
-                    val mockLocation = buildMockLocation(provider, latitude, longitude, nowMillis, nowNanos)
+                    val mockLocation = buildMockLocation(provider, injectLat, injectLon, nowMillis, nowNanos)
                     locationManager.setTestProviderLocation(provider, mockLocation)
                 } catch (_: Exception) {
                     // Continue injecting other providers.
@@ -268,8 +284,16 @@ class MockLocationService : Service() {
         }
 
         if (gmsMockEnabled) {
-            injectGmsLocationNow(latitude, longitude, nowMillis, nowNanos)
+            injectGmsLocationNow(injectLat, injectLon, nowMillis, nowNanos)
         }
+    }
+
+    private fun applyNaturalDriftIfEnabled(latitude: Double, longitude: Double): Pair<Double, Double> {
+        if (!storage.isNaturalDriftEnabled()) return latitude to longitude
+        // Subtle natural GPS drift (~1.5 meters max).
+        val dLat = Random.nextDouble(-0.000014, 0.000014)
+        val dLon = Random.nextDouble(-0.000014, 0.000014)
+        return (latitude + dLat) to (longitude + dLon)
     }
 
     @SuppressLint("MissingPermission")
@@ -301,11 +325,15 @@ class MockLocationService : Service() {
         nowMillis: Long,
         nowNanos: Long
     ): Location {
+        val driftEnabled = storage.isNaturalDriftEnabled()
+        val realisticAccuracy = if (driftEnabled) Random.nextDouble(2.0, 4.5).toFloat() else 2.0f
+        val realisticAltitude = if (driftEnabled) Random.nextDouble(9.5, 11.5) else 10.0
+
         return Location(provider).apply {
             this.latitude = latitude
             this.longitude = longitude
-            altitude = 10.0
-            accuracy = 2.0f
+            altitude = realisticAltitude
+            accuracy = realisticAccuracy
             speed = 0.0f
             bearing = 0.0f
             time = nowMillis
@@ -314,7 +342,7 @@ class MockLocationService : Service() {
                 putInt("satellites", 12)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                verticalAccuracyMeters = 2.0f
+                verticalAccuracyMeters = realisticAccuracy
                 speedAccuracyMetersPerSecond = 0.1f
                 bearingAccuracyDegrees = 0.1f
             }
@@ -380,12 +408,23 @@ class MockLocationService : Service() {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val pendingIntent = PendingIntent.getActivity(
+        val openPendingIntent = PendingIntent.getActivity(
             this,
             0,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+        val stopIntent = Intent(this, MockLocationService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val coordsText = String.format(Locale.US, "%.6f, %.6f", latitude, longitude)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -394,7 +433,8 @@ class MockLocationService : Service() {
             .setContentText(coordsText)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(pendingIntent)
+            .setContentIntent(openPendingIntent)
+            .addAction(0, getString(R.string.btn_stop_mock), stopPendingIntent)
             .build()
     }
 
@@ -403,6 +443,7 @@ class MockLocationService : Service() {
         private const val CHANNEL_ID = "location_pin_mock_channel"
         private const val UPDATE_INTERVAL_MS = 500L
 
+        const val ACTION_STOP = "com.example.mockgps.ACTION_STOP"
         const val EXTRA_LOCATION_ID = "extra_location_id"
         const val EXTRA_NAME = "extra_name"
         const val EXTRA_LAT = "extra_lat"
