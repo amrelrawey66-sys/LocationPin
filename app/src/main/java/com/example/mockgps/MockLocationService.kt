@@ -45,7 +45,7 @@ class MockLocationService : Service() {
         override fun run() {
             try {
                 injectMockLocations(activeLat, activeLon)
-                handler.postDelayed(this, UPDATE_INTERVAL_MS)
+                handler.postDelayed(this, storage.getUpdateIntervalMs())
             } catch (_: SecurityException) {
                 notifyDeveloperOptionsRequired()
                 storage.clearActiveMock()

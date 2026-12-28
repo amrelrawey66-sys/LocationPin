@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="screen_background">#0B1120</color>
+    <color name="card_surface">#162032</color>
+    <color name="header_start">#0F172A</color>
+    <color name="header_end">#1E3A8A</color>
+    <color name="status_inactive_bg">#1E293B</color>
+    <color name="status_inactive_stroke">#334155</color>
+    <color name="status_inactive_text">#CBD5E1</color>
+    <color name="status_active_bg">#064E3B</color>
+    <color name="status_active_stroke">#10B981</color>
+    <color name="status_active_text">#34D399</color>
+    <color name="primary_blue">#3B82F6</color>
+    <color name="danger_red">#EF4444</color>
+    <color name="text_primary">#F8FAFC</color>
+    <color name="text_secondary">#94A3B8</color>
+    <color name="card_stroke">#26334A</color>
+    <color name="favorite_gold">#FBBF24</color>
+    <color name="badge_bg">#33FFFFFF</color>
+</resources>

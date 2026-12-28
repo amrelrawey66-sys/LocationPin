@@ -2,6 +2,7 @@ package com.example.mockgps
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.appcompat.app.AppCompatDelegate
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -258,6 +259,28 @@ class LocationStorage(context: Context) {
         prefs.edit().putBoolean(KEY_AUTO_START_BOOT, enabled).apply()
     }
 
+    fun getThemeMode(): Int = prefs.getInt(KEY_THEME_MODE, THEME_SYSTEM)
+
+    fun setThemeMode(mode: Int) {
+        prefs.edit().putInt(KEY_THEME_MODE, mode).apply()
+        applySavedTheme()
+    }
+
+    fun applySavedTheme() {
+        val delegateMode = when (getThemeMode()) {
+            THEME_LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+            THEME_DARK -> AppCompatDelegate.MODE_NIGHT_YES
+            else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        }
+        AppCompatDelegate.setDefaultNightMode(delegateMode)
+    }
+
+    fun getUpdateIntervalMs(): Long = prefs.getLong(KEY_UPDATE_INTERVAL_MS, 500L)
+
+    fun setUpdateIntervalMs(intervalMs: Long) {
+        prefs.edit().putLong(KEY_UPDATE_INTERVAL_MS, intervalMs).apply()
+    }
+
     private fun serializeLocations(locations: List<SavedLocation>): String {
         val array = JSONArray()
         for (item in locations) {
@@ -296,6 +319,12 @@ class LocationStorage(context: Context) {
 
         private const val KEY_NATURAL_DRIFT = "natural_drift_enabled"
         private const val KEY_AUTO_START_BOOT = "auto_start_boot_enabled"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_UPDATE_INTERVAL_MS = "update_interval_ms"
+
+        const val THEME_SYSTEM = 0
+        const val THEME_LIGHT = 1
+        const val THEME_DARK = 2
 
         private const val FIELD_ID = "id"
         private const val FIELD_NAME = "name"

@@ -2,12 +2,12 @@ package com.example.mockgps
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
@@ -18,8 +18,9 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -40,8 +41,8 @@ import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
-import com.google.android.material.switchmaterial.SwitchMaterial
 import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
@@ -56,6 +57,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var locationManager: LocationManager
     private lateinit var fusedLocationClient: FusedLocationProviderClient
 
+    private lateinit var btnQuickTheme: TextView
+    private lateinit var btnOpenSettings: TextView
     private lateinit var cardStatus: MaterialCardView
     private lateinit var tvStatusTitle: TextView
     private lateinit var tvStatusCoords: TextView
@@ -68,14 +71,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etManualCoords: TextInputEditText
     private lateinit var btnSaveManual: MaterialButton
     private lateinit var tvSavedHeader: TextView
+    private lateinit var tilSearchSaved: TextInputLayout
+    private lateinit var etSearchSaved: TextInputEditText
     private lateinit var tvEmptyList: TextView
     private lateinit var layoutSavedLocations: LinearLayout
-    private lateinit var switchNaturalDrift: SwitchMaterial
-    private lateinit var switchAutoBoot: SwitchMaterial
-    private lateinit var btnBatteryExempt: MaterialButton
-    private lateinit var btnExportBackup: MaterialButton
-    private lateinit var btnImportBackup: MaterialButton
-    private lateinit var btnDeveloperOptions: MaterialButton
+    private lateinit var btnFooterSettings: MaterialButton
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val linkExecutor = Executors.newSingleThreadExecutor()
@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     private var captureTimeoutRunnable: Runnable? = null
     private var isCapturingLocation = false
     private var pendingCaptureAfterPermission = false
+    private var currentSearchFilter = ""
 
     private val mapPickerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -103,38 +104,6 @@ class MainActivity : AppCompatActivity() {
                 ).show()
                 refreshUi()
             }
-        }
-    }
-
-    private val exportBackupLauncher = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri == null) return@registerForActivityResult
-        try {
-            contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(storage.exportLocationsJson().toByteArray(Charsets.UTF_8))
-            }
-            Toast.makeText(this, getString(R.string.toast_backup_exported), Toast.LENGTH_SHORT).show()
-        } catch (_: Exception) {
-            Toast.makeText(this, getString(R.string.toast_backup_failed), Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private val importBackupLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@registerForActivityResult
-        try {
-            val json = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val count = storage.importLocationsJson(json)
-            Toast.makeText(
-                this,
-                getString(R.string.toast_backup_imported_format, count),
-                Toast.LENGTH_LONG
-            ).show()
-            refreshUi()
-        } catch (_: Exception) {
-            Toast.makeText(this, getString(R.string.toast_backup_failed), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -165,14 +134,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        storage = LocationStorage(this)
+        storage.applySavedTheme()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        title = "Location Pin v2.0"
 
-        storage = LocationStorage(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
+        btnQuickTheme = findViewById(R.id.btnQuickTheme)
+        btnOpenSettings = findViewById(R.id.btnOpenSettings)
         cardStatus = findViewById(R.id.cardStatus)
         tvStatusTitle = findViewById(R.id.tvStatusTitle)
         tvStatusCoords = findViewById(R.id.tvStatusCoords)
@@ -185,14 +156,26 @@ class MainActivity : AppCompatActivity() {
         etManualCoords = findViewById(R.id.etManualCoords)
         btnSaveManual = findViewById(R.id.btnSaveManual)
         tvSavedHeader = findViewById(R.id.tvSavedHeader)
+        tilSearchSaved = findViewById(R.id.tilSearchSaved)
+        etSearchSaved = findViewById(R.id.etSearchSaved)
         tvEmptyList = findViewById(R.id.tvEmptyList)
         layoutSavedLocations = findViewById(R.id.layoutSavedLocations)
-        switchNaturalDrift = findViewById(R.id.switchNaturalDrift)
-        switchAutoBoot = findViewById(R.id.switchAutoBoot)
-        btnBatteryExempt = findViewById(R.id.btnBatteryExempt)
-        btnExportBackup = findViewById(R.id.btnExportBackup)
-        btnImportBackup = findViewById(R.id.btnImportBackup)
-        btnDeveloperOptions = findViewById(R.id.btnDeveloperOptions)
+        btnFooterSettings = findViewById(R.id.btnFooterSettings)
+
+        updateQuickThemeIcon()
+        btnQuickTheme.setOnClickListener {
+            val isNightNow = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            storage.setThemeMode(
+                if (isNightNow) LocationStorage.THEME_LIGHT else LocationStorage.THEME_DARK
+            )
+        }
+
+        val openSettingsClick = View.OnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        btnOpenSettings.setOnClickListener(openSettingsClick)
+        btnFooterSettings.setOnClickListener(openSettingsClick)
 
         btnPickFromMap.setOnClickListener {
             val mapIntent = Intent(this, MapPickerActivity::class.java)
@@ -209,20 +192,15 @@ class MainActivity : AppCompatActivity() {
         btnSaveManual.setOnClickListener { saveManualCoordinates() }
         btnStopMock.setOnClickListener { stopMockLocation() }
         btnLiveVerify.setOnClickListener { verifyLiveSystemLocation() }
-        btnBatteryExempt.setOnClickListener { requestBatteryOptimizationExemption() }
-        btnExportBackup.setOnClickListener { exportBackupLauncher.launch("LocationPin-backup.json") }
-        btnImportBackup.setOnClickListener { importBackupLauncher.launch(arrayOf("application/json", "*/*")) }
-        btnDeveloperOptions.setOnClickListener { openDeveloperOptions() }
 
-        switchNaturalDrift.isChecked = storage.isNaturalDriftEnabled()
-        switchNaturalDrift.setOnCheckedChangeListener { _, isChecked ->
-            storage.setNaturalDriftEnabled(isChecked)
-        }
-
-        switchAutoBoot.isChecked = storage.isAutoStartOnBootEnabled()
-        switchAutoBoot.setOnCheckedChangeListener { _, isChecked ->
-            storage.setAutoStartOnBootEnabled(isChecked)
-        }
+        etSearchSaved.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                currentSearchFilter = s?.toString()?.trim().orEmpty()
+                populateSavedLocations()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
 
         requestRequiredPermissionsIfNeeded()
         refreshUi()
@@ -250,6 +228,12 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         linkExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun updateQuickThemeIcon() {
+        val isNightNow = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        btnQuickTheme.text = if (isNightNow) "☀" else "🌙"
     }
 
     private fun handleIncomingIntent(incomingIntent: Intent?) {
@@ -335,19 +319,13 @@ class MainActivity : AppCompatActivity() {
 
                 sb.append("قراءة GPS النظام:\n")
                 sb.append(
-                    if (gpsLoc != null) {
-                        formatVerificationLine(gpsLoc, activeState)
-                    } else {
-                        "لا توجد قراءة GPS بعد"
-                    }
+                    if (gpsLoc != null) formatVerificationLine(gpsLoc, activeState)
+                    else "لا توجد قراءة GPS بعد"
                 )
                 sb.append("\n\nقراءة Google Fused:\n")
                 sb.append(
-                    if (gmsLoc != null) {
-                        formatVerificationLine(gmsLoc, activeState)
-                    } else {
-                        "لا توجد قراءة Google Fused بعد"
-                    }
+                    if (gmsLoc != null) formatVerificationLine(gmsLoc, activeState)
+                    else "لا توجد قراءة Google Fused بعد"
                 )
 
                 AlertDialog.Builder(this)
@@ -374,36 +352,6 @@ class MainActivity : AppCompatActivity() {
         return "$coords\n$matchNote"
     }
 
-    @SuppressLint("BatteryLife")
-    private fun requestBatteryOptimizationExemption() {
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (pm.isIgnoringBatteryOptimizations(packageName)) {
-            Toast.makeText(this, getString(R.string.btn_battery_exempt_done), Toast.LENGTH_SHORT).show()
-            return
-        }
-        try {
-            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                data = Uri.parse("package:$packageName")
-            }
-            startActivity(intent)
-        } catch (_: Exception) {
-            try {
-                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            } catch (_: Exception) {
-                // Ignore if unavailable.
-            }
-        }
-    }
-
-    private fun updateBatteryButtonState() {
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (pm.isIgnoringBatteryOptimizations(packageName)) {
-            btnBatteryExempt.text = getString(R.string.btn_battery_exempt_done)
-        } else {
-            btnBatteryExempt.text = getString(R.string.btn_battery_exempt)
-        }
-    }
-
     private fun showAddLocationDialog() {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_add_location, null)
         val etDialogName = dialogView.findViewById<TextInputEditText>(R.id.etDialogName)
@@ -421,9 +369,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnDialogOpenMaps.setOnClickListener {
-            openGoogleMaps()
-        }
+        btnDialogOpenMaps.setOnClickListener { openGoogleMaps() }
 
         AlertDialog.Builder(this)
             .setTitle(R.string.dialog_add_location_title)
@@ -517,7 +463,7 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com")))
         } catch (_: Exception) {
-            // Ignore if no browser/maps app available.
+            // Ignore.
         }
     }
 
@@ -822,11 +768,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("MissingPermission")
     private fun captureCurrentLocation() {
         if (storage.isMockActive()) {
-            Toast.makeText(
-                this,
-                getString(R.string.toast_stop_mock_first),
-                Toast.LENGTH_LONG
-            ).show()
+            Toast.makeText(this, getString(R.string.toast_stop_mock_first), Toast.LENGTH_LONG).show()
             return
         }
 
@@ -845,7 +787,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
             } catch (_: Exception) {
-                // Ignore if settings cannot be opened.
+                // Ignore.
             }
             return
         }
@@ -877,7 +819,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } catch (_: Exception) {
-            // Fall through to Android LocationManager providers below.
+            // Fall through.
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -904,7 +846,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 } catch (_: Exception) {
-                    // Other providers or GMS will handle it.
+                    // Other providers handle it.
                 }
             }
         } else {
@@ -1078,27 +1020,10 @@ class MainActivity : AppCompatActivity() {
         refreshUi()
     }
 
-    private fun openDeveloperOptions() {
-        try {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(
-                this,
-                getString(R.string.toast_dev_options_fallback),
-                Toast.LENGTH_LONG
-            ).show()
-            try {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            } catch (_: Exception) {
-                // Ignore if Settings cannot be opened.
-            }
-        }
-    }
-
     private fun refreshUi() {
         updateStatusBanner()
         populateSavedLocations()
-        updateBatteryButtonState()
+        updateQuickThemeIcon()
     }
 
     private fun updateStatusBanner() {
@@ -1128,24 +1053,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun populateSavedLocations() {
-        val locations = storage.getSavedLocations()
+        val allLocations = storage.getSavedLocations()
         val activeState = storage.getActiveMockState()
 
-        tvSavedHeader.text = if (locations.isEmpty()) {
+        tvSavedHeader.text = if (allLocations.isEmpty()) {
             getString(R.string.section_saved_title)
         } else {
-            getString(R.string.section_saved_title_count, locations.size)
+            getString(R.string.section_saved_title_count, allLocations.size)
+        }
+
+        tilSearchSaved.visibility = if (allLocations.size >= 2) View.VISIBLE else View.GONE
+
+        val filtered = if (currentSearchFilter.isEmpty()) {
+            allLocations
+        } else {
+            allLocations.filter {
+                it.name.contains(currentSearchFilter, ignoreCase = true) ||
+                    formatCoordinates(it.latitude, it.longitude).contains(currentSearchFilter)
+            }
         }
 
         layoutSavedLocations.removeAllViews()
-        if (locations.isEmpty()) {
+        if (filtered.isEmpty()) {
             tvEmptyList.visibility = View.VISIBLE
             return
         }
 
         tvEmptyList.visibility = View.GONE
         val inflater = LayoutInflater.from(this)
-        for (item in locations) {
+        for (item in filtered) {
             val itemView = inflater.inflate(R.layout.item_saved_location, layoutSavedLocations, false)
             val card = itemView as MaterialCardView
             val tvName = itemView.findViewById<TextView>(R.id.tvItemName)
@@ -1162,7 +1098,7 @@ class MainActivity : AppCompatActivity() {
                 card.strokeColor = ContextCompat.getColor(this, R.color.status_active_stroke)
                 btnActivate.text = getString(R.string.btn_active_now)
                 btnActivate.backgroundTintList =
-                    ContextCompat.getColorStateList(this, R.color.status_active_text)
+                    ContextCompat.getColorStateList(this, R.color.status_active_stroke)
             } else {
                 card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_surface))
                 card.strokeColor = ContextCompat.getColor(this, R.color.card_stroke)
@@ -1180,18 +1116,9 @@ class MainActivity : AppCompatActivity() {
                 refreshUi()
             }
 
-            btnActivate.setOnClickListener {
-                startMockLocation(item)
-            }
-
-            btnEdit.setOnClickListener {
-                showEditLocationDialog(item)
-            }
-
-            btnShortcut.setOnClickListener {
-                pinHomeScreenShortcut(item)
-            }
-
+            btnActivate.setOnClickListener { startMockLocation(item) }
+            btnEdit.setOnClickListener { showEditLocationDialog(item) }
+            btnShortcut.setOnClickListener { pinHomeScreenShortcut(item) }
             btnDelete.setOnClickListener {
                 val currentActive = storage.getActiveMockState()
                 if (currentActive.isActive && currentActive.locationId == item.id) {

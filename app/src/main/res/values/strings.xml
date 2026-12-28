@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Location Pin</string>
+    <string name="app_subtitle">تثبيت وإدارة الموقع الجغرافي باحترافية</string>
     <string name="default_location_name">برج حمود</string>
     <string name="hint_location_name">اسم الموقع (مثال: برج حمود)</string>
-    <string name="btn_capture_location">التقاط وحفظ موقعي الحالي</string>
+    <string name="hint_filter_locations">ابحث في المواقع المحفوظة…</string>
+    <string name="btn_capture_location">التقاط وحفظ موقعي الحالي (GPS)</string>
     <string name="btn_stop_mock">إيقاف الموقع الوهمي</string>
     <string name="btn_activate">تفعيل</string>
     <string name="btn_active_now">نشط الآن</string>
@@ -17,6 +19,29 @@
     <string name="section_saved_title">المواقع المحفوظة</string>
     <string name="section_saved_title_count">المواقع المحفوظة (%1$d)</string>
     <string name="section_pro_settings">إعدادات الاستقرار والأدوات</string>
+    <string name="title_settings">الإعدادات والمطور</string>
+    <string name="section_theme_title">المظهر والثيم</string>
+    <string name="theme_light">أبيض (فاتح)</string>
+    <string name="theme_dark">داكن (دارك)</string>
+    <string name="theme_system">تلقائي حسب النظام</string>
+    <string name="section_interval_title">سرعة تحديث الحقن (الاستقرار)</string>
+    <string name="interval_fast">سريع جداً (300ms — أعلى ثبات)</string>
+    <string name="interval_balanced">متوازن (500ms — موصى به)</string>
+    <string name="interval_battery">توفير البطارية (1000ms)</string>
+    <string name="section_updates_title">التحديثات</string>
+    <string name="btn_check_updates">التحقق من وجود تحديثات</string>
+    <string name="checking_updates">جارٍ فحص التحديثات…</string>
+    <string name="update_latest_format">أنت تستخدم أحدث إصدار (%1$s) ✓</string>
+    <string name="update_available_title">يتوفر تحديث جديد!</string>
+    <string name="btn_download_update">تحميل التحديث الآن</string>
+    <string name="update_check_failed">تعذر الاتصال بخادم التحديثات، تحقق من الإنترنت</string>
+    <string name="section_backup_title">النسخ الاحتياطي للمواقع</string>
+    <string name="section_developer_title">عن المطور والتطبيق</string>
+    <string name="developer_name">عمرو الراوي (Amr Elrawey)</string>
+    <string name="developer_role">مطور تطبيقات أندرويد • LocationPin</string>
+    <string name="developer_github_label">حساب GitHub: amrelrawey66-sys</string>
+    <string name="btn_open_github_profile">زيارة حساب المطور على GitHub</string>
+    <string name="btn_open_project_repo">صفحة المشروع والإصدارات</string>
     <string name="auto_location_name_format">موقع %1$d</string>
     <string name="empty_saved_locations">لا توجد مواقع محفوظة بعد. اختر موقعاً من الخريطة أو التقط موقعك الحالي للبدء.</string>
     <string name="toast_stop_mock_first">أوقف الموقع الوهمي أولاً لالتقاط موقعك الحقيقي</string>

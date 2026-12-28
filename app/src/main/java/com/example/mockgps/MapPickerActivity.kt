@@ -45,6 +45,7 @@ class MapPickerActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        LocationStorage(this).applySavedTheme()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_map_picker)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
