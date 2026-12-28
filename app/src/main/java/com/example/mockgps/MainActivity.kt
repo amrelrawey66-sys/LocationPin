@@ -33,7 +33,11 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.textfield.TextInputEditText
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLDecoder
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
@@ -54,6 +58,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnDeveloperOptions: MaterialButton
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val linkExecutor = Executors.newSingleThreadExecutor()
     private val activeSignals = mutableListOf<CancellationSignal>()
     private var gmsCancellationToken: CancellationTokenSource? = null
     private var legacyLocationListener: LocationListener? = null
@@ -125,6 +130,26 @@ class MainActivity : AppCompatActivity() {
 
         requestRequiredPermissionsIfNeeded()
         refreshUi()
+        handleIncomingShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    override fun onDestroy() {
+        linkExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun handleIncomingShareIntent(incomingIntent: Intent?) {
+        if (incomingIntent?.action != Intent.ACTION_SEND) return
+        val sharedText = incomingIntent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (sharedText.isEmpty()) return
+        etManualCoords.setText(sharedText)
+        saveManualCoordinates()
     }
 
     override fun onStart() {
@@ -177,13 +202,51 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveManualCoordinates() {
         val raw = etManualCoords.text?.toString()?.trim().orEmpty()
+        if (raw.isEmpty()) {
+            Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val urlInText = extractFirstUrl(raw)
+        if (urlInText != null) {
+            val fromUrl = parseCoordinatesFromUrlOrHtml(urlInText)
+            if (fromUrl != null) {
+                commitManualLocation(fromUrl.first, fromUrl.second)
+                return
+            }
+            // Short link (e.g., https://maps.app.goo.gl/...) — resolve redirects in background.
+            btnSaveManual.isEnabled = false
+            hideKeyboard()
+            Toast.makeText(this, getString(R.string.toast_resolving_link), Toast.LENGTH_SHORT).show()
+            linkExecutor.execute {
+                val resolved = resolveCoordinatesFromShortUrl(urlInText)
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    btnSaveManual.isEnabled = true
+                    if (resolved != null) {
+                        commitManualLocation(resolved.first, resolved.second)
+                    } else {
+                        Toast.makeText(
+                            this,
+                            getString(R.string.toast_invalid_coords),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+            return
+        }
+
         val parsed = parseCoordinates(raw)
         if (parsed == null) {
             Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
             return
         }
 
-        val (lat, lon) = parsed
+        commitManualLocation(parsed.first, parsed.second)
+    }
+
+    private fun commitManualLocation(lat: Double, lon: Double) {
         val enteredName = etLocationName.text?.toString()?.trim()
             .orEmpty()
             .ifBlank { getString(R.string.default_location_name) }
@@ -197,6 +260,78 @@ class MainActivity : AppCompatActivity() {
             Toast.LENGTH_LONG
         ).show()
         refreshUi()
+    }
+
+    private fun extractFirstUrl(text: String): String? {
+        return Regex("""https?://\S+""").find(text)?.value?.trimEnd(')', ']', '.', ',', ';')
+    }
+
+    private fun resolveCoordinatesFromShortUrl(initialUrl: String): Pair<Double, Double>? {
+        var currentUrl = initialUrl
+        for (hop in 0 until 8) {
+            parseCoordinatesFromUrlOrHtml(currentUrl)?.let { return it }
+
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    requestMethod = "GET"
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                    )
+                }
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val locationHeader = conn.getHeaderField("Location") ?: break
+                    currentUrl = URL(URL(currentUrl), locationHeader).toString()
+                    parseCoordinatesFromUrlOrHtml(currentUrl)?.let { return it }
+                    continue
+                }
+
+                val body = conn.inputStream.bufferedReader().use { reader ->
+                    val buffer = CharArray(65536)
+                    val read = reader.read(buffer)
+                    if (read > 0) String(buffer, 0, read) else ""
+                }
+                parseCoordinatesFromUrlOrHtml(body)?.let { return it }
+                break
+            } catch (_: Exception) {
+                break
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return parseCoordinatesFromUrlOrHtml(currentUrl)
+    }
+
+    private fun parseCoordinatesFromUrlOrHtml(text: String): Pair<Double, Double>? {
+        val decoded = try {
+            URLDecoder.decode(text, "UTF-8")
+        } catch (_: Exception) {
+            text
+        }
+        val candidates = listOf(text, decoded)
+        val patterns = listOf(
+            Regex("""!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)"""),
+            Regex("""@(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)"""),
+            Regex("""[?&](?:q|ll|center|destination|sll)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)"""),
+            Regex("""/search/(-?\d+\.\d+)\s*,\s*\+?(-?\d+\.\d+)"""),
+            Regex("""center=(-?\d+\.\d+)%2C(-?\d+\.\d+)""", RegexOption.IGNORE_CASE),
+            Regex("""\\"latitude\\"\s*:\s*(-?\d+\.\d+)\s*,\s*\\"longitude\\"\s*:\s*(-?\d+\.\d+)"""),
+            Regex(""""latitude"\s*:\s*(-?\d+\.\d+)\s*,\s*"longitude"\s*:\s*(-?\d+\.\d+)""")
+        )
+        for (candidate in candidates) {
+            for (pattern in patterns) {
+                val m = pattern.find(candidate) ?: continue
+                val lat = m.groupValues[1].toDoubleOrNull() ?: continue
+                val lon = m.groupValues[2].toDoubleOrNull() ?: continue
+                if (isValidLatLon(lat, lon)) return lat to lon
+            }
+        }
+        return null
     }
 
     private fun hideKeyboard() {
