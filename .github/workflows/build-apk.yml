@@ -34,8 +34,14 @@ jobs:
       - name: Cache Android Debug Keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: locationpin-debug-keystore-v1
+          path: app/debug.keystore
+          key: locationpin-app-debug-keystore-v2
+
+      - name: Ensure Persistent Debug Keystore
+        run: |
+          if [ ! -f app/debug.keystore ]; then
+            keytool -genkeypair -v -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=LocationPin Debug,O=Android,C=US"
+          fi
 
       - name: Run Unit Tests & Build Debug APK
         run: gradle testDebugUnitTest assembleDebug
