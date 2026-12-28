@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -121,7 +122,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        title = "Location Pin v1.8"
+        title = "Location Pin v1.9"
 
         storage = LocationStorage(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -456,6 +457,34 @@ class MainActivity : AppCompatActivity() {
         }
         return parseCoordinatesFromUrlOrHtml(currentUrl)?.let {
             Triple(it.first, it.second, discoveredName)
+        } ?: discoveredName?.let { placeName ->
+            geocodePlaceName(placeName)?.let { (lat, lon) -> Triple(lat, lon, placeName) }
+        }
+    }
+
+    private fun geocodePlaceName(placeName: String): Pair<Double, Double>? {
+        if (!Geocoder.isPresent()) return null
+        return try {
+            val geocoder = Geocoder(this, Locale.getDefault())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                var result: Pair<Double, Double>? = null
+                val latch = java.util.concurrent.CountDownLatch(1)
+                geocoder.getFromLocationName(placeName, 1) { addresses ->
+                    val first = addresses.firstOrNull()
+                    if (first != null) {
+                        result = first.latitude to first.longitude
+                    }
+                    latch.countDown()
+                }
+                latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                result
+            } else {
+                @Suppress("DEPRECATION")
+                val first = geocoder.getFromLocationName(placeName, 1)?.firstOrNull() ?: return null
+                first.latitude to first.longitude
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
