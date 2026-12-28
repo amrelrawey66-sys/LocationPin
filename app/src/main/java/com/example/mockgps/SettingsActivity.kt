@@ -13,8 +13,10 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.RadioGroup
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,7 +35,12 @@ import java.util.concurrent.Executors
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var storage: LocationStorage
+    private lateinit var settingsRootScroll: View
     private lateinit var rgTheme: RadioGroup
+    private lateinit var layoutGlassSlider: LinearLayout
+    private lateinit var tvGlassOpacityLabel: TextView
+    private lateinit var seekGlassTransparency: SeekBar
+    private lateinit var rgLanguage: RadioGroup
     private lateinit var rgAccent: RadioGroup
     private lateinit var rgInterval: RadioGroup
     private lateinit var switchNaturalDrift: SwitchMaterial
@@ -85,13 +92,19 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         storage = LocationStorage(this)
+        storage.applySavedLanguage()
         storage.applySavedTheme()
         storage.applyAccentTheme(this, noActionBar = false)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
+        settingsRootScroll = findViewById(R.id.settingsRootScroll)
         rgTheme = findViewById(R.id.rgTheme)
+        layoutGlassSlider = findViewById(R.id.layoutGlassSlider)
+        tvGlassOpacityLabel = findViewById(R.id.tvGlassOpacityLabel)
+        seekGlassTransparency = findViewById(R.id.seekGlassTransparency)
+        rgLanguage = findViewById(R.id.rgLanguage)
         rgAccent = findViewById(R.id.rgAccent)
         rgInterval = findViewById(R.id.rgInterval)
         switchNaturalDrift = findViewById(R.id.switchNaturalDrift)
@@ -111,20 +124,58 @@ class SettingsActivity : AppCompatActivity() {
         tvUpdateStatus.text = "الإصدار المثبّت حالياً: v$currentVersion"
         tvAppVersionInfo.text = "الإصدار: v$currentVersion • حزمة: $packageName"
 
-        // Light / Dark / System theme
+        // Light / Dark / System / Dark Glass theme
         when (storage.getThemeMode()) {
             LocationStorage.THEME_LIGHT -> rgTheme.check(R.id.rbThemeLight)
             LocationStorage.THEME_DARK -> rgTheme.check(R.id.rbThemeDark)
+            LocationStorage.THEME_DARK_GLASS -> rgTheme.check(R.id.rbThemeDarkGlass)
             else -> rgTheme.check(R.id.rbThemeSystem)
         }
         rgTheme.setOnCheckedChangeListener { _, checkedId ->
             val newMode = when (checkedId) {
                 R.id.rbThemeLight -> LocationStorage.THEME_LIGHT
                 R.id.rbThemeDark -> LocationStorage.THEME_DARK
+                R.id.rbThemeDarkGlass -> LocationStorage.THEME_DARK_GLASS
                 else -> LocationStorage.THEME_SYSTEM
             }
             if (newMode != storage.getThemeMode()) {
                 storage.setThemeMode(newMode)
+                recreate()
+            }
+        }
+
+        // Glass transparency slider (15%..90%)
+        val currentGlassPct = storage.getGlassTransparency()
+        layoutGlassSlider.visibility = if (storage.isDarkGlassMode()) View.VISIBLE else View.GONE
+        tvGlassOpacityLabel.text = getString(R.string.glass_opacity_label_format, currentGlassPct)
+        seekGlassTransparency.progress = (currentGlassPct - 15).coerceIn(0, 75)
+        seekGlassTransparency.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val pct = (progress + 15).coerceIn(15, 90)
+                tvGlassOpacityLabel.text = getString(R.string.glass_opacity_label_format, pct)
+                if (fromUser) {
+                    storage.setGlassTransparency(pct)
+                    ThemeManager.applyFullScreenTheme(this@SettingsActivity, storage, settingsRootScroll)
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        // Language selection
+        if (storage.getAppLanguage() == LocationStorage.LANG_EN) {
+            rgLanguage.check(R.id.rbLangEnglish)
+        } else {
+            rgLanguage.check(R.id.rbLangArabic)
+        }
+        rgLanguage.setOnCheckedChangeListener { _, checkedId ->
+            val newLang = if (checkedId == R.id.rbLangEnglish) {
+                LocationStorage.LANG_EN
+            } else {
+                LocationStorage.LANG_AR
+            }
+            if (newLang != storage.getAppLanguage()) {
+                storage.setAppLanguage(newLang)
             }
         }
 
@@ -147,6 +198,8 @@ class SettingsActivity : AppCompatActivity() {
                 recreate()
             }
         }
+
+        ThemeManager.applyFullScreenTheme(this, storage, settingsRootScroll)
 
         // Interval selection
         when (storage.getUpdateIntervalMs()) {

@@ -7,7 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.content.res.Configuration
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
@@ -23,7 +24,6 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
-import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -45,7 +45,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -57,6 +57,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var locationManager: LocationManager
     private lateinit var fusedLocationClient: FusedLocationProviderClient
 
+    private lateinit var rootScrollView: View
+    private lateinit var headerContainer: View
+    private lateinit var btnQuickLang: TextView
     private lateinit var btnQuickTheme: TextView
     private lateinit var btnOpenSettings: TextView
     private lateinit var cardStatus: MaterialCardView
@@ -68,14 +71,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPickFromMap: MaterialButton
     private lateinit var btnAddNewLocation: MaterialButton
     private lateinit var btnCaptureLocation: MaterialButton
-    private lateinit var etManualCoords: TextInputEditText
-    private lateinit var btnSaveManual: MaterialButton
     private lateinit var tvSavedHeader: TextView
     private lateinit var tilSearchSaved: TextInputLayout
     private lateinit var etSearchSaved: TextInputEditText
     private lateinit var tvEmptyList: TextView
     private lateinit var layoutSavedLocations: LinearLayout
-    private lateinit var btnFooterSettings: MaterialButton
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val linkExecutor = Executors.newSingleThreadExecutor()
@@ -86,22 +86,39 @@ class MainActivity : AppCompatActivity() {
     private var isCapturingLocation = false
     private var pendingCaptureAfterPermission = false
     private var currentSearchFilter = ""
+    private var editingLocationIdForMap: String? = null
+    private var lastAppliedAccent: Int = -1
+    private var lastAppliedThemeMode: Int = -1
+    private var lastAppliedGlassOpacity: Int = -1
 
     private val mapPickerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        val editId = editingLocationIdForMap
+        editingLocationIdForMap = null
         if (result.resultCode == RESULT_OK && result.data != null) {
             val data = result.data!!
             val name = data.getStringExtra(MapPickerActivity.RESULT_NAME).orEmpty()
             val lat = data.getDoubleExtra(MapPickerActivity.RESULT_LAT, Double.NaN)
             val lon = data.getDoubleExtra(MapPickerActivity.RESULT_LON, Double.NaN)
             if (!lat.isNaN() && !lon.isNaN()) {
-                val saved = storage.saveOrUpdateLocation(name, lat, lon)
-                Toast.makeText(
-                    this,
-                    "${getString(R.string.toast_location_saved_format, saved.name)} (${formatCoordinates(lat, lon)})",
-                    Toast.LENGTH_LONG
-                ).show()
+                if (editId != null) {
+                    val updated = storage.updateExistingLocation(editId, name, lat, lon)
+                    if (updated != null) {
+                        Toast.makeText(
+                            this,
+                            getString(R.string.toast_location_updated_format, updated.name),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } else {
+                    val saved = storage.saveOrUpdateLocation(name, lat, lon)
+                    Toast.makeText(
+                        this,
+                        "${getString(R.string.toast_location_saved_format, saved.name)} (${formatCoordinates(lat, lon)})",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
                 refreshUi()
             }
         }
@@ -135,6 +152,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         storage = LocationStorage(this)
+        storage.applySavedLanguage()
         storage.applySavedTheme()
         storage.applyAccentTheme(this, noActionBar = true)
         super.onCreate(savedInstanceState)
@@ -143,6 +161,9 @@ class MainActivity : AppCompatActivity() {
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
+        rootScrollView = findViewById(R.id.rootScrollView)
+        headerContainer = findViewById(R.id.headerContainer)
+        btnQuickLang = findViewById(R.id.btnQuickLang)
         btnQuickTheme = findViewById(R.id.btnQuickTheme)
         btnOpenSettings = findViewById(R.id.btnOpenSettings)
         cardStatus = findViewById(R.id.cardStatus)
@@ -154,31 +175,38 @@ class MainActivity : AppCompatActivity() {
         btnPickFromMap = findViewById(R.id.btnPickFromMap)
         btnAddNewLocation = findViewById(R.id.btnAddNewLocation)
         btnCaptureLocation = findViewById(R.id.btnCaptureLocation)
-        etManualCoords = findViewById(R.id.etManualCoords)
-        btnSaveManual = findViewById(R.id.btnSaveManual)
         tvSavedHeader = findViewById(R.id.tvSavedHeader)
         tilSearchSaved = findViewById(R.id.tilSearchSaved)
         etSearchSaved = findViewById(R.id.etSearchSaved)
         tvEmptyList = findViewById(R.id.tvEmptyList)
         layoutSavedLocations = findViewById(R.id.layoutSavedLocations)
-        btnFooterSettings = findViewById(R.id.btnFooterSettings)
 
-        updateQuickThemeIcon()
-        btnQuickTheme.setOnClickListener {
-            val isNightNow = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
-            storage.setThemeMode(
-                if (isNightNow) LocationStorage.THEME_LIGHT else LocationStorage.THEME_DARK
-            )
+        btnQuickLang.text = if (storage.getAppLanguage() == LocationStorage.LANG_EN) "ع" else "EN"
+        btnQuickLang.setOnClickListener {
+            val nextLang = if (storage.getAppLanguage() == LocationStorage.LANG_EN) {
+                LocationStorage.LANG_AR
+            } else {
+                LocationStorage.LANG_EN
+            }
+            storage.setAppLanguage(nextLang)
         }
 
-        val openSettingsClick = View.OnClickListener {
+        btnQuickTheme.setOnClickListener {
+            val nextMode = when (storage.getThemeMode()) {
+                LocationStorage.THEME_LIGHT -> LocationStorage.THEME_DARK
+                LocationStorage.THEME_DARK -> LocationStorage.THEME_DARK_GLASS
+                else -> LocationStorage.THEME_LIGHT
+            }
+            storage.setThemeMode(nextMode)
+            recreate()
+        }
+
+        btnOpenSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
-        btnOpenSettings.setOnClickListener(openSettingsClick)
-        btnFooterSettings.setOnClickListener(openSettingsClick)
 
         btnPickFromMap.setOnClickListener {
+            editingLocationIdForMap = null
             val mapIntent = Intent(this, MapPickerActivity::class.java)
             val lastSaved = storage.getSavedLocations().firstOrNull()
             if (lastSaved != null) {
@@ -190,7 +218,6 @@ class MainActivity : AppCompatActivity() {
 
         btnAddNewLocation.setOnClickListener { showAddLocationDialog() }
         btnCaptureLocation.setOnClickListener { captureCurrentLocation() }
-        btnSaveManual.setOnClickListener { saveManualCoordinates() }
         btnStopMock.setOnClickListener { stopMockLocation() }
         btnLiveVerify.setOnClickListener { verifyLiveSystemLocation() }
 
@@ -203,9 +230,21 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) {}
         })
 
+        applyVisualTheme()
         requestRequiredPermissionsIfNeeded()
         refreshUi()
         handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (lastAppliedAccent != storage.getAccentTheme() ||
+            lastAppliedThemeMode != storage.getThemeMode() ||
+            lastAppliedGlassOpacity != storage.getGlassTransparency()
+        ) {
+            applyVisualTheme()
+            refreshUi()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -231,10 +270,20 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun applyVisualTheme() {
+        lastAppliedAccent = storage.getAccentTheme()
+        lastAppliedThemeMode = storage.getThemeMode()
+        lastAppliedGlassOpacity = storage.getGlassTransparency()
+        ThemeManager.applyFullScreenTheme(this, storage, rootScrollView, headerContainer)
+        updateQuickThemeIcon()
+    }
+
     private fun updateQuickThemeIcon() {
-        val isNightNow = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        btnQuickTheme.text = if (isNightNow) "☀" else "🌙"
+        btnQuickTheme.text = when (storage.getThemeMode()) {
+            LocationStorage.THEME_DARK_GLASS -> "✨"
+            LocationStorage.THEME_DARK -> "🌙"
+            else -> "☀"
+        }
     }
 
     private fun handleIncomingIntent(incomingIntent: Intent?) {
@@ -243,8 +292,7 @@ class MainActivity : AppCompatActivity() {
             Intent.ACTION_SEND -> {
                 val sharedText = incomingIntent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
                 if (sharedText.isNotEmpty()) {
-                    etManualCoords.setText(sharedText)
-                    saveManualCoordinates()
+                    processLinkOrCoords(sharedText, customName = null)
                 }
             }
             ACTION_ACTIVATE_SHORTCUT -> {
@@ -420,13 +468,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(R.string.btn_save_manual) { _, _ ->
                 val nameText = etDialogName.text?.toString()?.trim().orEmpty()
                 val coordsText = etDialogCoords.text?.toString()?.trim().orEmpty()
-                if (nameText.isNotEmpty()) {
-                    etLocationName.setText(nameText)
-                } else if (storage.getSavedLocations().isNotEmpty()) {
-                    etLocationName.setText("")
-                }
-                etManualCoords.setText(coordsText)
-                saveManualCoordinates()
+                processLinkOrCoords(coordsText, nameText.ifBlank { null })
             }
             .setNegativeButton(R.string.btn_cancel, null)
             .show()
@@ -455,7 +497,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(R.string.btn_save_changes) { _, _ ->
                 val newName = etDialogName.text?.toString()?.trim().orEmpty().ifBlank { item.name }
                 val coordsRaw = etDialogCoords.text?.toString()?.trim().orEmpty()
-                val parsed = parseCoordinates(coordsRaw)
+                val parsed = CoordinateParser.parsePlainCoordinates(coordsRaw)
                 if (parsed == null) {
                     Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
                     return@setPositiveButton
@@ -469,6 +511,15 @@ class MainActivity : AppCompatActivity() {
                     ).show()
                     refreshUi()
                 }
+            }
+            .setNeutralButton(R.string.btn_edit_on_map) { _, _ ->
+                editingLocationIdForMap = item.id
+                val mapIntent = Intent(this, MapPickerActivity::class.java).apply {
+                    putExtra(MapPickerActivity.EXTRA_INIT_LAT, item.latitude)
+                    putExtra(MapPickerActivity.EXTRA_INIT_LON, item.longitude)
+                    putExtra(MapPickerActivity.EXTRA_INIT_NAME, item.name)
+                }
+                mapPickerLauncher.launch(mapIntent)
             }
             .setNegativeButton(R.string.btn_cancel, null)
             .show()
@@ -510,24 +561,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveManualCoordinates() {
-        val raw = etManualCoords.text?.toString()?.trim().orEmpty()
-        if (raw.isEmpty()) {
+    private fun processLinkOrCoords(raw: String, customName: String?) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
             Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
             return
         }
 
-        val urlInText = CoordinateParser.extractFirstUrl(raw)
-        val sharedPlaceName = CoordinateParser.extractPlaceNameFromShareText(raw)
+        val urlInText = CoordinateParser.extractFirstUrl(trimmed)
+        val sharedPlaceName = CoordinateParser.extractPlaceNameFromShareText(trimmed)
         if (urlInText != null) {
             val fromUrl = CoordinateParser.parseCoordinatesFromUrlOrHtml(urlInText)
             if (fromUrl != null) {
-                val urlName = CoordinateParser.extractPlaceNameFromUrl(urlInText) ?: sharedPlaceName
+                val urlName = customName ?: CoordinateParser.extractPlaceNameFromUrl(urlInText) ?: sharedPlaceName
                 commitManualLocation(fromUrl.first, fromUrl.second, urlName)
                 return
             }
-            btnSaveManual.isEnabled = false
-            hideKeyboard()
             Toast.makeText(this, getString(R.string.toast_resolving_link), Toast.LENGTH_SHORT).show()
             linkExecutor.execute {
                 val (resolved, discoveredName) = CoordinateParser.resolveShortUrlNetwork(urlInText)
@@ -538,29 +587,43 @@ class MainActivity : AppCompatActivity() {
                 }
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
-                    btnSaveManual.isEnabled = true
                     if (finalResult != null) {
-                        val placeName = finalResult.suggestedName ?: sharedPlaceName
+                        val placeName = customName ?: finalResult.suggestedName ?: sharedPlaceName
                         commitManualLocation(finalResult.latitude, finalResult.longitude, placeName)
                     } else {
-                        Toast.makeText(
-                            this,
-                            getString(R.string.toast_invalid_coords),
-                            Toast.LENGTH_LONG
-                        ).show()
+                        Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
                     }
                 }
             }
             return
         }
 
-        val parsed = CoordinateParser.parsePlainCoordinates(raw)
+        val parsed = CoordinateParser.parsePlainCoordinates(trimmed)
         if (parsed == null) {
             Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
             return
         }
 
-        commitManualLocation(parsed.first, parsed.second, sharedPlaceName)
+        commitManualLocation(parsed.first, parsed.second, customName ?: sharedPlaceName)
+    }
+
+    private fun commitManualLocation(lat: Double, lon: Double, suggestedName: String? = null) {
+        val typedName = etLocationName.text?.toString()?.trim().orEmpty()
+        val hasSavedLocations = storage.getSavedLocations().isNotEmpty()
+        val effectiveName = when {
+            !suggestedName.isNullOrBlank() -> suggestedName
+            typedName.isNotEmpty() && !(hasSavedLocations && typedName == LocationStorage.DEFAULT_LOCATION_NAME) -> typedName
+            else -> typedName
+        }
+
+        val saved = storage.saveOrUpdateLocation(effectiveName, lat, lon)
+        etLocationName.setText("")
+        Toast.makeText(
+            this,
+            "${getString(R.string.toast_location_saved_format, saved.name)} (${formatCoordinates(lat, lon)})",
+            Toast.LENGTH_LONG
+        ).show()
+        refreshUi()
     }
 
     private fun geocodePlaceNameWorldwide(placeName: String): Pair<Double, Double>? {
@@ -596,12 +659,12 @@ class MainActivity : AppCompatActivity() {
     private fun geocodeWithPhoton(placeName: String): Pair<Double, Double>? {
         var conn: HttpURLConnection? = null
         return try {
-            val encoded = java.net.URLEncoder.encode(placeName, "UTF-8")
+            val encoded = URLEncoder.encode(placeName, "UTF-8")
             val url = URL("https://photon.komoot.io/api/?q=$encoded&limit=1")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "LocationPinAndroidApp/4.0")
+                setRequestProperty("User-Agent", "LocationPinAndroidApp/5.0")
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val features = org.json.JSONObject(body).optJSONArray("features") ?: return null
@@ -613,256 +676,6 @@ class MainActivity : AppCompatActivity() {
         } finally {
             conn?.disconnect()
         }
-    }
-
-    private fun commitManualLocation(lat: Double, lon: Double, suggestedName: String? = null) {
-        val typedName = etLocationName.text?.toString()?.trim().orEmpty()
-        val hasSavedLocations = storage.getSavedLocations().isNotEmpty()
-        val effectiveName = when {
-            typedName.isNotEmpty() && !(hasSavedLocations && typedName == LocationStorage.DEFAULT_LOCATION_NAME && !suggestedName.isNullOrBlank()) -> typedName
-            !suggestedName.isNullOrBlank() -> suggestedName
-            else -> typedName
-        }
-
-        val saved = storage.saveOrUpdateLocation(effectiveName, lat, lon)
-        etManualCoords.setText("")
-        etLocationName.setText("")
-        hideKeyboard()
-        Toast.makeText(
-            this,
-            "${getString(R.string.toast_location_saved_format, saved.name)} (${formatCoordinates(lat, lon)})",
-            Toast.LENGTH_LONG
-        ).show()
-        refreshUi()
-    }
-
-    private fun extractPlaceNameFromShareText(text: String): String? {
-        val beforeUrl = text.substringBefore("http://").substringBefore("https://").trim()
-        val firstLine = beforeUrl.lines().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-        if (firstLine.length in 2..60 && !firstLine.matches(Regex("""^[-+0-9.,°\s'"NSEWnsew]+$"""))) {
-            return firstLine
-        }
-        return null
-    }
-
-    private fun extractPlaceNameFromUrl(url: String): String? {
-        val m = Regex("""/maps/place/([^/@?]+)""").find(url) ?: return null
-        val decoded = try {
-            URLDecoder.decode(m.groupValues[1].replace('+', ' '), "UTF-8").trim()
-        } catch (_: Exception) {
-            ""
-        }
-        return decoded.takeIf { it.length in 2..60 }
-    }
-
-    private fun extractFirstUrl(text: String): String? {
-        return Regex("""https?://\S+""").find(text)?.value?.trimEnd(')', ']', '.', ',', ';')
-    }
-
-    private fun resolveCoordinatesFromShortUrl(initialUrl: String): Triple<Double, Double, String?>? {
-        var currentUrl = initialUrl
-        var discoveredName: String? = extractPlaceNameFromUrl(initialUrl)
-        for (hop in 0 until 8) {
-            discoveredName = discoveredName ?: extractPlaceNameFromUrl(currentUrl)
-            parseCoordinatesFromUrlOrHtml(currentUrl)?.let {
-                return Triple(it.first, it.second, discoveredName)
-            }
-
-            var conn: HttpURLConnection? = null
-            try {
-                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = false
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    requestMethod = "GET"
-                    setRequestProperty(
-                        "User-Agent",
-                        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-                    )
-                }
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    val locationHeader = conn.getHeaderField("Location") ?: break
-                    val nextUrl = URL(URL(currentUrl), locationHeader).toString()
-                    val continueMatch = Regex("""[?&]continue=([^&]+)""").find(nextUrl)
-                    currentUrl = if (continueMatch != null) {
-                        try {
-                            URLDecoder.decode(continueMatch.groupValues[1], "UTF-8")
-                        } catch (_: Exception) {
-                            nextUrl
-                        }
-                    } else {
-                        nextUrl
-                    }
-                    discoveredName = discoveredName ?: extractPlaceNameFromUrl(currentUrl)
-                    parseCoordinatesFromUrlOrHtml(currentUrl)?.let {
-                        return Triple(it.first, it.second, discoveredName)
-                    }
-                    continue
-                }
-
-                val sb = StringBuilder()
-                conn.inputStream.bufferedReader().use { reader ->
-                    val chunk = CharArray(8192)
-                    var total = 0
-                    while (total < 400_000) {
-                        val n = reader.read(chunk)
-                        if (n <= 0) break
-                        sb.append(chunk, 0, n)
-                        total += n
-                    }
-                }
-                parseCoordinatesFromUrlOrHtml(sb.toString())?.let {
-                    return Triple(it.first, it.second, discoveredName)
-                }
-                break
-            } catch (_: Exception) {
-                break
-            } finally {
-                conn?.disconnect()
-            }
-        }
-        return parseCoordinatesFromUrlOrHtml(currentUrl)?.let {
-            Triple(it.first, it.second, discoveredName)
-        } ?: discoveredName?.let { placeName ->
-            geocodePlaceName(placeName)?.let { (lat, lon) -> Triple(lat, lon, placeName) }
-        }
-    }
-
-    private fun geocodePlaceName(placeName: String): Pair<Double, Double>? {
-        if (!Geocoder.isPresent()) return null
-        return try {
-            val geocoder = Geocoder(this, Locale.getDefault())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                var result: Pair<Double, Double>? = null
-                val latch = CountDownLatch(1)
-                geocoder.getFromLocationName(placeName, 1) { addresses ->
-                    val first = addresses.firstOrNull()
-                    if (first != null) {
-                        result = first.latitude to first.longitude
-                    }
-                    latch.countDown()
-                }
-                latch.await(5, TimeUnit.SECONDS)
-                result
-            } else {
-                @Suppress("DEPRECATION")
-                val first = geocoder.getFromLocationName(placeName, 1)?.firstOrNull() ?: return null
-                first.latitude to first.longitude
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun parseCoordinatesFromUrlOrHtml(text: String): Pair<Double, Double>? {
-        val decoded = try {
-            URLDecoder.decode(text, "UTF-8")
-        } catch (_: Exception) {
-            text
-        }
-        val candidates = listOf(text, decoded)
-        val patterns = listOf(
-            Regex("""!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)"""),
-            Regex("""@(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)"""),
-            Regex("""[?&](?:q|ll|center|destination|sll)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)"""),
-            Regex("""/search/(-?\d+\.\d+)\s*,\s*\+?(-?\d+\.\d+)"""),
-            Regex("""center=(-?\d+\.\d+)%2C(-?\d+\.\d+)""", RegexOption.IGNORE_CASE),
-            Regex("""\[null,null,(-?\d+\.\d+),(-?\d+\.\d+)\]"""),
-            Regex("""\\"latitude\\"\s*:\s*(-?\d+\.\d+)\s*,\s*\\"longitude\\"\s*:\s*(-?\d+\.\d+)"""),
-            Regex(""""latitude"\s*:\s*(-?\d+\.\d+)\s*,\s*"longitude"\s*:\s*(-?\d+\.\d+)""")
-        )
-        for (candidate in candidates) {
-            for (pattern in patterns) {
-                val m = pattern.find(candidate) ?: continue
-                val lat = m.groupValues[1].toDoubleOrNull() ?: continue
-                val lon = m.groupValues[2].toDoubleOrNull() ?: continue
-                if (isValidLatLon(lat, lon)) return lat to lon
-            }
-        }
-        return null
-    }
-
-    private fun hideKeyboard() {
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        currentFocus?.windowToken?.let { token ->
-            imm?.hideSoftInputFromWindow(token, 0)
-        }
-    }
-
-    private fun normalizeDigits(input: String): String {
-        val sb = StringBuilder(input.length)
-        for (ch in input) {
-            when (ch) {
-                in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
-                in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
-                '٫' -> sb.append('.')
-                '،', '؛' -> sb.append(',')
-                '−', '–', '—' -> sb.append('-')
-                else -> sb.append(ch)
-            }
-        }
-        return sb.toString()
-    }
-
-    private fun parseCoordinates(rawInput: String): Pair<Double, Double>? {
-        val normalized = normalizeDigits(rawInput).trim()
-        if (normalized.isEmpty()) return null
-
-        val atMatch = Regex("""@(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)""").find(normalized)
-        if (atMatch != null) {
-            val lat = atMatch.groupValues[1].toDoubleOrNull()
-            val lon = atMatch.groupValues[2].toDoubleOrNull()
-            if (lat != null && lon != null && isValidLatLon(lat, lon)) return lat to lon
-        }
-
-        val bangMatch = Regex("""!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)""").find(normalized)
-        if (bangMatch != null) {
-            val lat = bangMatch.groupValues[1].toDoubleOrNull()
-            val lon = bangMatch.groupValues[2].toDoubleOrNull()
-            if (lat != null && lon != null && isValidLatLon(lat, lon)) return lat to lon
-        }
-
-        val dmsRegex = Regex(
-            """(\d{1,3})[°\s]+(\d{1,2})['′\s]+(\d{1,2}(?:\.\d+)?)["″\s]*([NnSsEeWw])"""
-        )
-        val dmsMatches = dmsRegex.findAll(normalized).toList()
-        if (dmsMatches.size >= 2) {
-            fun toDecimal(m: MatchResult): Double {
-                val deg = m.groupValues[1].toDouble()
-                val min = m.groupValues[2].toDouble()
-                val sec = m.groupValues[3].toDouble()
-                val dir = m.groupValues[4].uppercase(Locale.US)
-                val value = deg + min / 60.0 + sec / 3600.0
-                return if (dir == "S" || dir == "W") -value else value
-            }
-            val lat = toDecimal(dmsMatches[0])
-            val lon = toDecimal(dmsMatches[1])
-            if (isValidLatLon(lat, lon)) return lat to lon
-        }
-
-        val numberWithDirRegex = Regex("""(-?\d+(?:\.\d+)?)\s*°?\s*([NnSsEeWw])?""")
-        val numMatches = numberWithDirRegex.findAll(normalized).toList()
-        if (numMatches.size >= 2) {
-            fun parseVal(m: MatchResult): Double? {
-                val base = m.groupValues[1].toDoubleOrNull() ?: return null
-                val dir = m.groupValues[2].uppercase(Locale.US)
-                return when (dir) {
-                    "S", "W" -> -kotlin.math.abs(base)
-                    "N", "E" -> kotlin.math.abs(base)
-                    else -> base
-                }
-            }
-            val lat = parseVal(numMatches[0])
-            val lon = parseVal(numMatches[1])
-            if (lat != null && lon != null && isValidLatLon(lat, lon)) return lat to lon
-        }
-
-        return null
-    }
-
-    private fun isValidLatLon(lat: Double, lon: Double): Boolean {
-        return lat in -90.0..90.0 && lon in -180.0..180.0
     }
 
     @SuppressLint("MissingPermission")
@@ -1037,11 +850,7 @@ class MainActivity : AppCompatActivity() {
         cancelPendingLocationRequests()
 
         if (location == null) {
-            Toast.makeText(
-                this,
-                getString(R.string.toast_location_fetch_failed),
-                Toast.LENGTH_LONG
-            ).show()
+            Toast.makeText(this, getString(R.string.toast_location_fetch_failed), Toast.LENGTH_LONG).show()
             return
         }
 
@@ -1128,10 +937,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateStatusBanner() {
         val state = storage.getActiveMockState()
+        ThemeManager.styleCard(this, cardStatus, storage, isHighlightedActive = state.isActive)
         if (state.isActive) {
-            cardStatus.setCardBackgroundColor(ContextCompat.getColor(this, R.color.status_active_bg))
-            cardStatus.strokeColor = ContextCompat.getColor(this, R.color.status_active_stroke)
-            tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.status_active_text))
+            tvStatusTitle.setTextColor(
+                if (storage.isDarkGlassMode()) Color.parseColor("#6EE7B7")
+                else ContextCompat.getColor(this, R.color.status_active_text)
+            )
             tvStatusTitle.text = getString(R.string.status_active_format, state.name)
             val diag = storage.getMockDiagnostic()
             val coordsLine = formatCoordinates(state.latitude, state.longitude)
@@ -1140,10 +951,6 @@ class MainActivity : AppCompatActivity() {
             btnStopMock.visibility = View.VISIBLE
             btnStopMock.isEnabled = true
         } else {
-            cardStatus.setCardBackgroundColor(
-                ContextCompat.getColor(this, R.color.status_inactive_bg)
-            )
-            cardStatus.strokeColor = ContextCompat.getColor(this, R.color.status_inactive_stroke)
             tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.status_inactive_text))
             tvStatusTitle.text = getString(R.string.status_stopped)
             tvStatusCoords.visibility = View.GONE
@@ -1155,6 +962,7 @@ class MainActivity : AppCompatActivity() {
     private fun populateSavedLocations() {
         val allLocations = storage.getSavedLocations()
         val activeState = storage.getActiveMockState()
+        val palette = ThemeManager.getAccentPalette(storage.getAccentTheme())
 
         tvSavedHeader.text = if (allLocations.isEmpty()) {
             getString(R.string.section_saved_title)
@@ -1193,18 +1001,15 @@ class MainActivity : AppCompatActivity() {
             val btnDelete = itemView.findViewById<MaterialButton>(R.id.btnDelete)
 
             val isThisActive = activeState.isActive && activeState.locationId == item.id
+            ThemeManager.styleCard(this, card, storage, isHighlightedActive = isThisActive)
+
             if (isThisActive) {
-                card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.status_active_bg))
-                card.strokeColor = ContextCompat.getColor(this, R.color.status_active_stroke)
                 btnActivate.text = getString(R.string.btn_active_now)
                 btnActivate.backgroundTintList =
                     ContextCompat.getColorStateList(this, R.color.status_active_stroke)
             } else {
-                card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_surface))
-                card.strokeColor = ContextCompat.getColor(this, R.color.card_stroke)
                 btnActivate.text = getString(R.string.btn_activate)
-                btnActivate.backgroundTintList =
-                    ContextCompat.getColorStateList(this, R.color.primary_blue)
+                btnActivate.backgroundTintList = ColorStateList.valueOf(palette.primaryColor)
             }
 
             tvName.text = item.name

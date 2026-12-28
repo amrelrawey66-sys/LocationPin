@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -270,10 +271,36 @@ class LocationStorage(context: Context) {
     fun applySavedTheme() {
         val delegateMode = when (getThemeMode()) {
             THEME_LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
-            THEME_DARK -> AppCompatDelegate.MODE_NIGHT_YES
+            THEME_DARK, THEME_DARK_GLASS -> AppCompatDelegate.MODE_NIGHT_YES
             else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
         }
         AppCompatDelegate.setDefaultNightMode(delegateMode)
+    }
+
+    fun isDarkGlassMode(): Boolean = getThemeMode() == THEME_DARK_GLASS
+
+    /**
+     * Transparency percentage (15..90): higher = more transparent glass cards.
+     */
+    fun getGlassTransparency(): Int = prefs.getInt(KEY_GLASS_TRANSPARENCY, 55).coerceIn(15, 90)
+
+    fun setGlassTransparency(percent: Int) {
+        prefs.edit().putInt(KEY_GLASS_TRANSPARENCY, percent.coerceIn(15, 90)).apply()
+    }
+
+    fun getAppLanguage(): String = prefs.getString(KEY_APP_LANGUAGE, LANG_AR) ?: LANG_AR
+
+    fun setAppLanguage(lang: String) {
+        prefs.edit().putString(KEY_APP_LANGUAGE, lang).apply()
+        applySavedLanguage()
+    }
+
+    fun applySavedLanguage() {
+        val tag = getAppLanguage()
+        val desired = LocaleListCompat.forLanguageTags(tag)
+        if (AppCompatDelegate.getApplicationLocales() != desired) {
+            AppCompatDelegate.setApplicationLocales(desired)
+        }
     }
 
     fun getUpdateIntervalMs(): Long = prefs.getLong(KEY_UPDATE_INTERVAL_MS, 500L)
@@ -339,10 +366,16 @@ class LocationStorage(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_UPDATE_INTERVAL_MS = "update_interval_ms"
         private const val KEY_ACCENT_THEME = "accent_theme"
+        private const val KEY_GLASS_TRANSPARENCY = "glass_transparency"
+        private const val KEY_APP_LANGUAGE = "app_language"
+
+        const val LANG_AR = "ar"
+        const val LANG_EN = "en"
 
         const val THEME_SYSTEM = 0
         const val THEME_LIGHT = 1
         const val THEME_DARK = 2
+        const val THEME_DARK_GLASS = 3
 
         const val ACCENT_BLUE = 0
         const val ACCENT_EMERALD = 1

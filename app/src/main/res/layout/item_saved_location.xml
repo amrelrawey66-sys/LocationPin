@@ -3,11 +3,11 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="10dp"
-    android:layoutDirection="rtl"
+    android:layout_marginBottom="12dp"
+    android:layoutDirection="locale"
     app:cardBackgroundColor="@color/card_surface"
-    app:cardCornerRadius="12dp"
-    app:cardElevation="1dp"
+    app:cardCornerRadius="16dp"
+    app:cardElevation="2dp"
     app:strokeColor="@color/card_stroke"
     app:strokeWidth="1dp">
 
@@ -15,7 +15,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="14dp">
+        android:padding="15dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -41,7 +41,7 @@
                 android:focusable="true"
                 android:padding="6dp"
                 android:text="☆"
-                android:textColor="#F9A825"
+                android:textColor="@color/favorite_gold"
                 android:textSize="22sp" />
 
         </LinearLayout>
@@ -59,62 +59,62 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="12dp"
             android:orientation="horizontal">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnActivate"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="44dp"
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:text="@string/btn_activate"
                 android:textColor="@android:color/white"
-                app:backgroundTint="@color/primary_blue"
-                app:cornerRadius="8dp" />
+                android:textSize="13sp"
+                app:cornerRadius="12dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnEdit"
                 style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="5dp"
                 android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
+                android:paddingStart="11dp"
+                android:paddingEnd="11dp"
                 android:text="@string/btn_edit"
-                android:textColor="@color/primary_blue"
+                android:textColor="@color/text_primary"
                 android:textSize="12sp"
-                app:cornerRadius="8dp"
-                app:strokeColor="@color/primary_blue" />
+                app:cornerRadius="12dp"
+                app:strokeColor="@color/card_stroke" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnShortcut"
                 style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="5dp"
                 android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
+                android:paddingStart="11dp"
+                android:paddingEnd="11dp"
                 android:text="@string/btn_shortcut"
                 android:textColor="@color/status_active_text"
                 android:textSize="12sp"
-                app:cornerRadius="8dp"
+                app:cornerRadius="12dp"
                 app:strokeColor="@color/status_active_stroke" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnDelete"
                 style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="44dp"
                 android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
+                android:paddingStart="11dp"
+                android:paddingEnd="11dp"
                 android:text="@string/btn_delete"
                 android:textColor="@color/danger_red"
                 android:textSize="12sp"
-                app:cornerRadius="8dp"
+                app:cornerRadius="12dp"
                 app:strokeColor="@color/danger_red" />
 
         </LinearLayout>

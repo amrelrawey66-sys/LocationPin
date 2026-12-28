@@ -63,8 +63,18 @@ class CoordinateParserTest {
 
     @Test
     fun comparesVersionsCorrectly() {
-        assertTrue(CoordinateParser.compareVersions("v4.1.0", "4.0") > 0)
-        assertEquals(0, CoordinateParser.compareVersions("v4.0.0", "4.0"))
+        assertTrue(CoordinateParser.compareVersions("v5.0.0", "4.0.1") > 0)
+        assertEquals(0, CoordinateParser.compareVersions("v5.0.0", "5.0"))
         assertTrue(CoordinateParser.compareVersions("v3.9.0", "4.0") < 0)
+    }
+
+    @Test
+    fun calculatesGlassAlphaMonotonically() {
+        val opaqueAlpha = ThemeManager.transparencyPercentToCardAlpha(15)
+        val mediumAlpha = ThemeManager.transparencyPercentToCardAlpha(55)
+        val clearAlpha = ThemeManager.transparencyPercentToCardAlpha(90)
+        assertTrue(opaqueAlpha > mediumAlpha)
+        assertTrue(mediumAlpha > clearAlpha)
+        assertTrue(clearAlpha >= 25)
     }
 }

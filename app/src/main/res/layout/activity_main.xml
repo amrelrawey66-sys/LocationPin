@@ -1,19 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootScrollView"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/screen_background"
     android:fillViewport="true"
-    android:layoutDirection="rtl">
+    android:layoutDirection="locale">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
-        <!-- Modern Gradient Header -->
+        <!-- Modern Gradient Header (Single Settings Button + Quick Theme Switch) -->
         <LinearLayout
+            android:id="@+id/headerContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_header_gradient"
@@ -46,7 +48,7 @@
                             android:layout_height="wrap_content"
                             android:text="@string/app_name"
                             android:textColor="@android:color/white"
-                            android:textSize="22sp"
+                            android:textSize="23sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -59,7 +61,7 @@
                             android:paddingTop="2dp"
                             android:paddingEnd="10dp"
                             android:paddingBottom="2dp"
-                            android:text="v4.0"
+                            android:text="v5.0"
                             android:textColor="@android:color/white"
                             android:textSize="11sp"
                             android:textStyle="bold" />
@@ -78,21 +80,35 @@
                 </LinearLayout>
 
                 <TextView
-                    android:id="@+id/btnQuickTheme"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="8dp"
+                    android:id="@+id/btnQuickLang"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="6dp"
                     android:background="@drawable/bg_pill_badge"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center"
-                    android:text="🌙"
+                    android:text="EN"
+                    android:textColor="@android:color/white"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnQuickTheme"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_pill_badge"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="✨"
                     android:textSize="18sp" />
 
                 <TextView
                     android:id="@+id/btnOpenSettings"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
                     android:background="@drawable/bg_pill_badge"
                     android:clickable="true"
                     android:focusable="true"
@@ -119,8 +135,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="16dp"
                 app:cardBackgroundColor="@color/status_inactive_bg"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="2dp"
+                app:cardCornerRadius="18dp"
+                app:cardElevation="3dp"
                 app:strokeColor="@color/status_inactive_stroke"
                 app:strokeWidth="1dp">
 
@@ -128,7 +144,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="16dp">
+                    android:padding="18dp">
 
                     <TextView
                         android:id="@+id/tvStatusTitle"
@@ -153,37 +169,26 @@
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnStopMock"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="48dp"
                         android:layout_marginTop="12dp"
                         android:enabled="false"
                         android:text="@string/btn_stop_mock"
                         android:textColor="@android:color/white"
                         android:visibility="gone"
                         app:backgroundTint="@color/danger_red"
-                        app:cornerRadius="10dp" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnLiveVerify"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:text="@string/btn_live_verify"
-                        android:textColor="@color/primary_blue"
-                        app:cornerRadius="10dp"
-                        app:strokeColor="@color/primary_blue" />
+                        app:cornerRadius="14dp" />
 
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Add Location Section -->
+            <!-- Modern 2x2 Quick Action Hub Card -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="16dp"
                 app:cardBackgroundColor="@color/card_surface"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="2dp"
+                app:cardCornerRadius="18dp"
+                app:cardElevation="3dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">
 
@@ -196,14 +201,14 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
+                        android:layout_marginBottom="10dp"
                         android:text="@string/section_capture_title"
                         android:textColor="@color/text_primary"
                         android:textSize="16sp"
                         android:textStyle="bold" />
 
                     <com.google.android.material.textfield.TextInputLayout
-                        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox.Dense"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:hint="@string/hint_location_name">
@@ -219,71 +224,71 @@
 
                     </com.google.android.material.textfield.TextInputLayout>
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnPickFromMap"
+                    <!-- Row 1: Map Picker & Link/Coords -->
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:paddingTop="12dp"
-                        android:paddingBottom="12dp"
-                        android:text="@string/btn_pick_from_map"
-                        android:textColor="@android:color/white"
-                        app:backgroundTint="@color/status_active_stroke"
-                        app:cornerRadius="10dp" />
+                        android:orientation="horizontal">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnAddNewLocation"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPickFromMap"
+                            android:layout_width="0dp"
+                            android:layout_height="50dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:tag="accent_filled"
+                            android:text="@string/btn_quick_map"
+                            android:textColor="@android:color/white"
+                            android:textSize="13sp"
+                            app:cornerRadius="14dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnAddNewLocation"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="50dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:tag="accent_outlined"
+                            android:text="@string/btn_quick_link"
+                            android:textSize="13sp"
+                            app:cornerRadius="14dp" />
+
+                    </LinearLayout>
+
+                    <!-- Row 2: Capture GPS & Live Verifier -->
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:paddingTop="10dp"
-                        android:paddingBottom="10dp"
-                        android:text="@string/btn_add_new_location"
-                        android:textColor="@color/status_active_text"
-                        app:cornerRadius="10dp"
-                        app:strokeColor="@color/status_active_stroke" />
+                        android:orientation="horizontal">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnCaptureLocation"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:paddingTop="12dp"
-                        android:paddingBottom="12dp"
-                        android:text="@string/btn_capture_location"
-                        android:textColor="@android:color/white"
-                        app:backgroundTint="@color/primary_blue"
-                        app:cornerRadius="10dp" />
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCaptureLocation"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="48dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:tag="accent_outlined"
+                            android:text="@string/btn_quick_gps"
+                            android:textSize="13sp"
+                            app:cornerRadius="14dp" />
 
-                    <com.google.android.material.textfield.TextInputLayout
-                        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:hint="@string/hint_manual_coords">
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnLiveVerify"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:tag="accent_outlined"
+                            android:text="@string/btn_quick_verify"
+                            android:textSize="13sp"
+                            app:cornerRadius="14dp" />
 
-                        <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/etManualCoords"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:inputType="text"
-                            android:maxLines="1"
-                            android:textColor="@color/text_primary"
-                            android:textDirection="ltr" />
-
-                    </com.google.android.material.textfield.TextInputLayout>
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnSaveManual"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:text="@string/btn_save_manual"
-                        android:textColor="@color/primary_blue"
-                        app:cornerRadius="10dp"
-                        app:strokeColor="@color/primary_blue" />
+                    </LinearLayout>
 
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
@@ -296,7 +301,7 @@
                 android:layout_marginBottom="8dp"
                 android:text="@string/section_saved_title"
                 android:textColor="@color/text_primary"
-                android:textSize="16sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
 
             <!-- Search Filter for Saved Locations -->
@@ -325,7 +330,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="16dp"
                 android:gravity="center"
-                android:padding="20dp"
+                android:padding="24dp"
                 android:text="@string/empty_saved_locations"
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
@@ -335,20 +340,8 @@
                 android:id="@+id/layoutSavedLocations"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
+                android:layout_marginBottom="24dp"
                 android:orientation="vertical" />
-
-            <!-- Footer Shortcut to Settings & Developer Info -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnFooterSettings"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
-                android:text="@string/title_settings"
-                android:textColor="@color/primary_blue"
-                app:cornerRadius="10dp"
-                app:strokeColor="@color/primary_blue" />
 
         </LinearLayout>
 
