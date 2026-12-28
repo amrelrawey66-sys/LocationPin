@@ -109,10 +109,22 @@
                 </com.google.android.material.textfield.TextInputLayout>
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnCaptureLocation"
+                    android:id="@+id/btnAddNewLocation"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
+                    android:paddingTop="12dp"
+                    android:paddingBottom="12dp"
+                    android:text="@string/btn_add_new_location"
+                    android:textColor="@android:color/white"
+                    app:backgroundTint="@color/status_active_text"
+                    app:cornerRadius="8dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCaptureLocation"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
                     android:text="@string/btn_capture_location"

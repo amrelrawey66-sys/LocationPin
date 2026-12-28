@@ -3,6 +3,7 @@ package com.example.mockgps
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -10,6 +11,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -23,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
@@ -50,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatusCoords: TextView
     private lateinit var btnStopMock: MaterialButton
     private lateinit var etLocationName: TextInputEditText
+    private lateinit var btnAddNewLocation: MaterialButton
     private lateinit var btnCaptureLocation: MaterialButton
     private lateinit var etManualCoords: TextInputEditText
     private lateinit var btnSaveManual: MaterialButton
@@ -96,6 +100,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        title = "Location Pin v1.6"
 
         storage = LocationStorage(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -106,6 +111,7 @@ class MainActivity : AppCompatActivity() {
         tvStatusCoords = findViewById(R.id.tvStatusCoords)
         btnStopMock = findViewById(R.id.btnStopMock)
         etLocationName = findViewById(R.id.etLocationName)
+        btnAddNewLocation = findViewById(R.id.btnAddNewLocation)
         btnCaptureLocation = findViewById(R.id.btnCaptureLocation)
         etManualCoords = findViewById(R.id.etManualCoords)
         btnSaveManual = findViewById(R.id.btnSaveManual)
@@ -113,6 +119,10 @@ class MainActivity : AppCompatActivity() {
         tvEmptyList = findViewById(R.id.tvEmptyList)
         layoutSavedLocations = findViewById(R.id.layoutSavedLocations)
         btnDeveloperOptions = findViewById(R.id.btnDeveloperOptions)
+
+        btnAddNewLocation.setOnClickListener {
+            showAddLocationDialog()
+        }
 
         btnCaptureLocation.setOnClickListener {
             captureCurrentLocation()
@@ -200,6 +210,58 @@ class MainActivity : AppCompatActivity() {
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
         return fineGranted || coarseGranted
+    }
+
+    private fun showAddLocationDialog() {
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_add_location, null)
+        val etDialogName = dialogView.findViewById<TextInputEditText>(R.id.etDialogName)
+        val etDialogCoords = dialogView.findViewById<TextInputEditText>(R.id.etDialogCoords)
+        val btnDialogPaste = dialogView.findViewById<MaterialButton>(R.id.btnDialogPaste)
+        val btnDialogOpenMaps = dialogView.findViewById<MaterialButton>(R.id.btnDialogOpenMaps)
+
+        btnDialogPaste.setOnClickListener {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+            if (clipText.isEmpty()) {
+                Toast.makeText(this, getString(R.string.toast_clipboard_empty), Toast.LENGTH_SHORT).show()
+            } else {
+                etDialogCoords.setText(clipText)
+            }
+        }
+
+        btnDialogOpenMaps.setOnClickListener {
+            openGoogleMaps()
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.dialog_add_location_title)
+            .setView(dialogView)
+            .setPositiveButton(R.string.btn_save_manual) { _, _ ->
+                val nameText = etDialogName.text?.toString()?.trim().orEmpty()
+                val coordsText = etDialogCoords.text?.toString()?.trim().orEmpty()
+                if (nameText.isNotEmpty()) {
+                    etLocationName.setText(nameText)
+                } else if (storage.getSavedLocations().isNotEmpty()) {
+                    etLocationName.setText("")
+                }
+                etManualCoords.setText(coordsText)
+                saveManualCoordinates()
+            }
+            .setNegativeButton(R.string.btn_cancel, null)
+            .show()
+    }
+
+    private fun openGoogleMaps() {
+        val mapsIntent = packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
+        if (mapsIntent != null) {
+            startActivity(mapsIntent)
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com")))
+        } catch (_: Exception) {
+            // Ignore if no browser/maps app available.
+        }
     }
 
     private fun saveManualCoordinates() {
