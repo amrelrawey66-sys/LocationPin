@@ -45,6 +45,10 @@ object CoordinateParser {
         return null
     }
 
+    private fun stripBidiAndControl(text: String): String {
+        return text.replace(Regex("""[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]"""), "").trim()
+    }
+
     fun extractPlaceNameFromHtml(html: String): String? {
         val patterns = listOf(
             Regex("""property=["']og:title["']\s+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
@@ -55,17 +59,22 @@ object CoordinateParser {
         )
         for (p in patterns) {
             val raw = p.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-            val cleaned = raw
-                .replace("&amp;", "&")
-                .replace("&#39;", "'")
-                .replace("&quot;", "\"")
+            val cleaned = stripBidiAndControl(
+                raw
+                    .replace("&amp;", "&")
+                    .replace("&#39;", "'")
+                    .replace("&quot;", "\"")
+            )
                 .substringBefore(" - Google Maps")
                 .substringBefore(" - خرائط Google")
                 .substringBefore(" ·")
                 .trim()
+            val lower = cleaned.lowercase(Locale.US)
             if (cleaned.length in 2..80 &&
-                !cleaned.equals("Google Maps", ignoreCase = true) &&
-                !cleaned.equals("خرائط Google", ignoreCase = true)
+                lower != "google maps" &&
+                lower != "maps" &&
+                !cleaned.contains("خرائط Google") &&
+                !cleaned.contains("خرائط جوجل")
             ) {
                 return cleaned
             }
@@ -112,9 +121,7 @@ object CoordinateParser {
             Regex("""/search/(-?\d+\.\d+)\s*,\s*\+?(-?\d+\.\d+)"""),
             // OpenStreetMap #map=zoom/LAT/LON
             Regex("""#map=\d+/(-?\d+\.\d+)/(-?\d+\.\d+)"""),
-            // Static map / og:image center=LAT%2CLON or center=LAT,LON
-            Regex("""center=(-?\d+\.\d+)(?:%2C|,)(-?\d+\.\d+)""", RegexOption.IGNORE_CASE),
-            // Google Maps internal JSON arrays
+            // Google Maps internal place entity JSON (NOT IP-based viewport!)
             Regex("""\[null,null,(-?\d+\.\d+),(-?\d+\.\d+)\]"""),
             Regex("""\\"latitude\\"\s*:\s*(-?\d+\.\d+)\s*,\s*\\"longitude\\"\s*:\s*(-?\d+\.\d+)"""),
             Regex(""""latitude"\s*:\s*(-?\d+\.\d+)\s*,\s*"longitude"\s*:\s*(-?\d+\.\d+)"""),
@@ -127,14 +134,25 @@ object CoordinateParser {
                 val lon = m.groupValues[2].toDoubleOrNull() ?: continue
                 if (isValidLatLon(lat, lon)) return lat to lon
             }
-            // Google Maps APP_INITIALIZATION_STATE=[[[zoom, LON, LAT] (note: lon first, lat second!)
-            val appInit = Regex("""APP_INITIALIZATION_STATE=\[\[\[[\d.]+,(-?\d+\.\d+),(-?\d+\.\d+)""")
-                .find(candidate)
-            if (appInit != null) {
-                val lon = appInit.groupValues[1].toDoubleOrNull()
-                val lat = appInit.groupValues[2].toDoubleOrNull()
-                if (lat != null && lon != null && isValidLatLon(lat, lon)) return lat to lon
-            }
+        }
+        return null
+    }
+
+    /**
+     * Parses ONLY exact place pin coordinates from an HTML page (never IP-based viewport defaults).
+     */
+    fun parseExactPinFromHtml(html: String): Pair<Double, Double>? {
+        val exactPinPatterns = listOf(
+            Regex("""!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)"""),
+            Regex("""\[null,null,(-?\d+\.\d+),(-?\d+\.\d+)\]"""),
+            Regex("""\\"latitude\\"\s*:\s*(-?\d+\.\d+)\s*,\s*\\"longitude\\"\s*:\s*(-?\d+\.\d+)"""),
+            Regex(""""latitude"\s*:\s*(-?\d+\.\d+)\s*,\s*"longitude"\s*:\s*(-?\d+\.\d+)""")
+        )
+        for (pattern in exactPinPatterns) {
+            val m = pattern.find(html) ?: continue
+            val lat = m.groupValues[1].toDoubleOrNull() ?: continue
+            val lon = m.groupValues[2].toDoubleOrNull() ?: continue
+            if (isValidLatLon(lat, lon)) return lat to lon
         }
         return null
     }
@@ -267,7 +285,8 @@ object CoordinateParser {
                     discoveredName = extractPlaceNameFromHtml(body)
                 }
 
-                parseCoordinatesFromUrlOrHtml(body)?.let { (lat, lon) ->
+                // Only trust exact place pin coordinates from HTML (NEVER IP viewport!)
+                parseExactPinFromHtml(body)?.let { (lat, lon) ->
                     return ParsedLocationResult(lat, lon, discoveredName) to discoveredName
                 }
 

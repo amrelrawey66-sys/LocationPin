@@ -79,20 +79,21 @@ class CoordinateParserTest {
     }
 
     @Test
-    fun parsesGoogleMapsHtmlStaticMapAndAppInitState() {
-        val html1 = """<meta content="https://maps.google.com/maps/api/staticmap?center=29.3334544%2C48.06730065&amp;zoom=15" itemprop="image">"""
-        val c1 = CoordinateParser.parseCoordinatesFromUrlOrHtml(html1)
-        assertNotNull(c1)
-        assertEquals(29.3334544, c1!!.first, 0.0001)
-        assertEquals(48.06730065, c1.second, 0.0001)
+    fun rejectsGenericGoogleMapsBidiTitleAndExtractsExactPinOnly() {
+        val genericBidiHtml = """<title> خرائط ${'\u202a'}Google${'\u202c'}${'\u200f'} </title>"""
+        assertEquals(null, CoordinateParser.extractPlaceNameFromHtml(genericBidiHtml))
 
-        val html2 = """window.APP_INITIALIZATION_STATE=[[[3000.0,48.06730065,29.333454400000004],[0,0,0]]];"""
-        val c2 = CoordinateParser.parseCoordinatesFromUrlOrHtml(html2)
-        assertNotNull(c2)
-        assertEquals(29.3334544, c2!!.first, 0.0001)
-        assertEquals(48.06730065, c2.second, 0.0001)
+        val placeHtml = """<meta property="og:title" content="The Avenues Mall · Al Rai, Kuwait"><title>The Avenues Mall - Google Maps</title>"""
+        assertEquals("The Avenues Mall", CoordinateParser.extractPlaceNameFromHtml(placeHtml))
 
-        val html3 = """<meta property="og:title" content="The Avenues Mall · Al Rai, Kuwait"><title>The Avenues Mall - Google Maps</title>"""
-        assertEquals("The Avenues Mall", CoordinateParser.extractPlaceNameFromHtml(html3))
+        // Must ignore IP-based APP_INITIALIZATION_STATE viewport and only accept exact pin coordinates
+        val viewportOnlyHtml = """window.APP_INITIALIZATION_STATE=[[[3000.0,48.06730065,29.333454400000004]]];"""
+        assertEquals(null, CoordinateParser.parseExactPinFromHtml(viewportOnlyHtml))
+
+        val exactPinHtml = """data=!3m1!1s0x123!8m2!3d33.893812!4d35.541823"""
+        val pin = CoordinateParser.parseExactPinFromHtml(exactPinHtml)
+        assertNotNull(pin)
+        assertEquals(33.893812, pin!!.first, 0.0001)
+        assertEquals(35.541823, pin.second, 0.0001)
     }
 }
