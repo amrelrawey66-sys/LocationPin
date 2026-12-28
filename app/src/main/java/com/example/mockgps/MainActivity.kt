@@ -8,10 +8,13 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
@@ -21,6 +24,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.textfield.TextInputEditText
@@ -41,14 +45,25 @@ class MainActivity : AppCompatActivity() {
     private lateinit var layoutSavedLocations: LinearLayout
     private lateinit var btnDeveloperOptions: MaterialButton
 
-    private var activeCancellationSignal: CancellationSignal? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val activeSignals = mutableListOf<CancellationSignal>()
+    private var legacyLocationListener: LocationListener? = null
+    private var captureTimeoutRunnable: Runnable? = null
+    private var isCapturingLocation = false
+    private var pendingCaptureAfterPermission = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val fineGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true
         val coarseGranted = results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (!fineGranted && !coarseGranted && !hasLocationPermission()) {
+        if (fineGranted || coarseGranted || hasLocationPermission()) {
+            if (pendingCaptureAfterPermission) {
+                pendingCaptureAfterPermission = false
+                captureCurrentLocation()
+            }
+        } else {
+            pendingCaptureAfterPermission = false
             Toast.makeText(
                 this,
                 getString(R.string.toast_location_permission_required),
@@ -104,8 +119,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         storage.prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
-        activeCancellationSignal?.cancel()
-        activeCancellationSignal = null
+        cancelPendingLocationRequests()
         super.onStop()
     }
 
@@ -157,7 +171,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (!hasLocationPermission()) {
+            pendingCaptureAfterPermission = true
             requestRequiredPermissionsIfNeeded()
+            return
+        }
+
+        if (!LocationManagerCompat.isLocationEnabled(locationManager)) {
+            Toast.makeText(
+                this,
+                getString(R.string.toast_enable_location_service),
+                Toast.LENGTH_LONG
+            ).show()
+            try {
+                startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            } catch (_: Exception) {
+                // Ignore if settings cannot be opened.
+            }
             return
         }
 
@@ -165,63 +194,130 @@ class MainActivity : AppCompatActivity() {
             .orEmpty()
             .ifBlank { getString(R.string.default_location_name) }
 
+        cancelPendingLocationRequests()
+        isCapturingLocation = true
+        btnCaptureLocation.isEnabled = false
+        Toast.makeText(this, getString(R.string.toast_fetching_location), Toast.LENGTH_SHORT).show()
+
+        // Timeout fallback so indoor GPS never hangs indefinitely.
+        val timeout = Runnable {
+            if (isCapturingLocation) {
+                onLocationCaptured(enteredName, getBestLastKnownLocation())
+            }
+        }
+        captureTimeoutRunnable = timeout
+        mainHandler.postDelayed(timeout, CAPTURE_TIMEOUT_MS)
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            btnCaptureLocation.isEnabled = false
-            Toast.makeText(this, getString(R.string.toast_fetching_location), Toast.LENGTH_SHORT)
-                .show()
+            val candidateProviders = mutableListOf<String>()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                isProviderAvailableAndEnabled(LocationManager.FUSED_PROVIDER)
+            ) {
+                candidateProviders.add(LocationManager.FUSED_PROVIDER)
+            }
+            if (isProviderAvailableAndEnabled(LocationManager.GPS_PROVIDER)) {
+                candidateProviders.add(LocationManager.GPS_PROVIDER)
+            }
+            if (isProviderAvailableAndEnabled(LocationManager.NETWORK_PROVIDER)) {
+                candidateProviders.add(LocationManager.NETWORK_PROVIDER)
+            }
 
-            activeCancellationSignal?.cancel()
-            val signal = CancellationSignal()
-            activeCancellationSignal = signal
+            if (candidateProviders.isEmpty()) {
+                onLocationCaptured(enteredName, getBestLastKnownLocation())
+                return
+            }
 
-            val gpsEnabled = isProviderEnabledSafely(LocationManager.GPS_PROVIDER)
-            val networkEnabled = isProviderEnabledSafely(LocationManager.NETWORK_PROVIDER)
-
-            if (gpsEnabled) {
-                locationManager.getCurrentLocation(
-                    LocationManager.GPS_PROVIDER,
-                    signal,
-                    mainExecutor
-                ) { gpsLocation ->
-                    if (gpsLocation != null) {
-                        onLocationCaptured(enteredName, gpsLocation)
-                    } else if (networkEnabled) {
-                        val fallbackSignal = CancellationSignal()
-                        activeCancellationSignal = fallbackSignal
-                        locationManager.getCurrentLocation(
-                            LocationManager.NETWORK_PROVIDER,
-                            fallbackSignal,
-                            mainExecutor
-                        ) { networkLocation ->
-                            onLocationCaptured(
-                                enteredName,
-                                networkLocation ?: getBestLastKnownLocation()
-                            )
+            var remainingCallbacks = candidateProviders.size
+            for (provider in candidateProviders) {
+                val signal = CancellationSignal()
+                activeSignals.add(signal)
+                try {
+                    locationManager.getCurrentLocation(provider, signal, mainExecutor) { loc ->
+                        if (!isCapturingLocation) return@getCurrentLocation
+                        if (loc != null) {
+                            onLocationCaptured(enteredName, loc)
+                        } else {
+                            remainingCallbacks--
+                            if (remainingCallbacks <= 0) {
+                                onLocationCaptured(enteredName, getBestLastKnownLocation())
+                            }
                         }
-                    } else {
+                    }
+                } catch (_: Exception) {
+                    remainingCallbacks--
+                    if (remainingCallbacks <= 0 && isCapturingLocation) {
                         onLocationCaptured(enteredName, getBestLastKnownLocation())
                     }
                 }
-            } else if (networkEnabled) {
-                locationManager.getCurrentLocation(
-                    LocationManager.NETWORK_PROVIDER,
-                    signal,
-                    mainExecutor
-                ) { networkLocation ->
-                    onLocationCaptured(enteredName, networkLocation ?: getBestLastKnownLocation())
-                }
-            } else {
-                onLocationCaptured(enteredName, getBestLastKnownLocation())
             }
         } else {
-            val location = getBestLastKnownLocation()
-            onLocationCaptured(enteredName, location)
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    if (isCapturingLocation) {
+                        onLocationCaptured(enteredName, location)
+                    }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+            legacyLocationListener = listener
+
+            var requestedAny = false
+            val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            for (provider in providers) {
+                if (isProviderAvailableAndEnabled(provider)) {
+                    try {
+                        locationManager.requestLocationUpdates(
+                            provider,
+                            0L,
+                            0f,
+                            listener,
+                            Looper.getMainLooper()
+                        )
+                        requestedAny = true
+                    } catch (_: Exception) {
+                        // Try next provider.
+                    }
+                }
+            }
+
+            if (!requestedAny) {
+                onLocationCaptured(enteredName, getBestLastKnownLocation())
+            }
         }
     }
 
-    private fun onLocationCaptured(locationName: String, location: Location?) {
+    private fun cancelPendingLocationRequests() {
+        isCapturingLocation = false
+        captureTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        captureTimeoutRunnable = null
+
+        for (signal in activeSignals) {
+            try {
+                signal.cancel()
+            } catch (_: Exception) {
+                // Ignore cancellation exceptions.
+            }
+        }
+        activeSignals.clear()
+
+        legacyLocationListener?.let { listener ->
+            try {
+                locationManager.removeUpdates(listener)
+            } catch (_: Exception) {
+                // Ignore cleanup exceptions.
+            }
+        }
+        legacyLocationListener = null
         btnCaptureLocation.isEnabled = true
-        activeCancellationSignal = null
+    }
+
+    private fun onLocationCaptured(locationName: String, location: Location?) {
+        if (!isCapturingLocation) return
+        cancelPendingLocationRequests()
 
         if (location == null) {
             Toast.makeText(
@@ -243,11 +339,14 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("MissingPermission")
     private fun getBestLastKnownLocation(): Location? {
-        val providers = listOf(
+        val providers = mutableListOf(
             LocationManager.GPS_PROVIDER,
             LocationManager.NETWORK_PROVIDER,
             LocationManager.PASSIVE_PROVIDER
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            providers.add(0, LocationManager.FUSED_PROVIDER)
+        }
         var bestLocation: Location? = null
         for (provider in providers) {
             val loc = try {
@@ -264,10 +363,11 @@ class MainActivity : AppCompatActivity() {
         return bestLocation
     }
 
-    private fun isProviderEnabledSafely(provider: String): Boolean {
+    private fun isProviderAvailableAndEnabled(provider: String): Boolean {
         return try {
-            locationManager.isProviderEnabled(provider)
-        } catch (_: IllegalArgumentException) {
+            locationManager.allProviders.contains(provider) &&
+                locationManager.isProviderEnabled(provider)
+        } catch (_: Exception) {
             false
         }
     }
@@ -379,5 +479,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun formatCoordinates(latitude: Double, longitude: Double): String {
         return String.format(Locale.US, "%.6f, %.6f", latitude, longitude)
+    }
+
+    companion object {
+        private const val CAPTURE_TIMEOUT_MS = 7000L
     }
 }

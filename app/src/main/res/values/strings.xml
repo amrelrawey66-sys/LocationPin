@@ -20,6 +20,8 @@
     <string name="toast_location_saved_format">تم حفظ الموقع: %1$s</string>
     <string name="toast_location_fetch_failed">تعذر الحصول على الموقع الحالي. تأكد من تفعيل GPS والمحاولة مجدداً</string>
     <string name="toast_fetching_location">جارٍ التقاط الموقع الحالي…</string>
+    <string name="toast_enable_location_service">خدمة الموقع (GPS) متوقفة في الهاتف، يرجى تفعيلها أولاً</string>
+    <string name="toast_mock_started_format">تم تفعيل الموقع الوهمي: %1$s</string>
     <string name="notification_channel_name">خدمة الموقع المثبت</string>
     <string name="notification_title_format">الموقع المثبت نشط: %1$s</string>
 </resources>

@@ -30,12 +30,12 @@ class MockLocationService : Service() {
 
     private var activeLat: Double = 0.0
     private var activeLon: Double = 0.0
-    private var isProviderRegistered: Boolean = false
+    private val registeredProviders = mutableSetOf<String>()
 
     private val mockRunnable = object : Runnable {
         override fun run() {
             try {
-                injectMockLocation(activeLat, activeLon)
+                injectMockLocations(activeLat, activeLon)
                 handler.postDelayed(this, UPDATE_INTERVAL_MS)
             } catch (_: SecurityException) {
                 notifyDeveloperOptionsRequired()
@@ -43,8 +43,8 @@ class MockLocationService : Service() {
                 stopSelf()
             } catch (_: IllegalArgumentException) {
                 try {
-                    setupTestProvider()
-                    injectMockLocation(activeLat, activeLon)
+                    setupTestProviders()
+                    injectMockLocations(activeLat, activeLon)
                     handler.postDelayed(this, UPDATE_INTERVAL_MS)
                 } catch (_: SecurityException) {
                     notifyDeveloperOptionsRequired()
@@ -111,12 +111,19 @@ class MockLocationService : Service() {
         }
 
         try {
-            setupTestProvider()
+            setupTestProviders()
             activeLat = latitude
             activeLon = longitude
             storage.setActiveMock(locationId, locationName, latitude, longitude)
             handler.removeCallbacks(mockRunnable)
             handler.post(mockRunnable)
+            handler.post {
+                Toast.makeText(
+                    applicationContext,
+                    getString(R.string.toast_mock_started_format, locationName),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         } catch (_: SecurityException) {
             storage.clearActiveMock()
             notifyDeveloperOptionsRequired()
@@ -134,15 +141,27 @@ class MockLocationService : Service() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         storage.clearActiveMock()
-        removeTestProviderSafely()
+        removeTestProvidersSafely()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun setupTestProvider() {
+    private fun setupTestProviders() {
+        // Primary GPS provider must succeed (throws SecurityException if not selected in Developer Options).
+        registerSingleTestProvider(LocationManager.GPS_PROVIDER)
+
+        // Also mock NETWORK_PROVIDER (and FUSED_PROVIDER on API 31+) for full browser/app coverage.
         try {
-            locationManager.removeTestProvider(LocationManager.GPS_PROVIDER)
+            registerSingleTestProvider(LocationManager.NETWORK_PROVIDER)
+        } catch (_: IllegalArgumentException) {
+            // Some devices may not allow mocking network provider; GPS provider remains active.
+        }
+    }
+
+    private fun registerSingleTestProvider(provider: String) {
+        try {
+            locationManager.removeTestProvider(provider)
         } catch (_: IllegalArgumentException) {
             // Provider was not registered as a test provider yet.
         }
@@ -155,11 +174,11 @@ class MockLocationService : Service() {
                 .setPowerUsage(ProviderProperties.POWER_USAGE_LOW)
                 .setAccuracy(ProviderProperties.ACCURACY_FINE)
                 .build()
-            locationManager.addTestProvider(LocationManager.GPS_PROVIDER, properties)
+            locationManager.addTestProvider(provider, properties)
         } else {
             @Suppress("DEPRECATION")
             locationManager.addTestProvider(
-                LocationManager.GPS_PROVIDER,
+                provider,
                 false,
                 false,
                 false,
@@ -172,41 +191,46 @@ class MockLocationService : Service() {
             )
         }
 
-        locationManager.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true)
-        isProviderRegistered = true
+        locationManager.setTestProviderEnabled(provider, true)
+        registeredProviders.add(provider)
     }
 
-    private fun injectMockLocation(latitude: Double, longitude: Double) {
-        val mockLocation = Location(LocationManager.GPS_PROVIDER).apply {
-            this.latitude = latitude
-            this.longitude = longitude
-            altitude = 0.0
-            accuracy = 1.0f
-            speed = 0.0f
-            bearing = 0.0f
-            time = System.currentTimeMillis()
-            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                verticalAccuracyMeters = 1.0f
-                speedAccuracyMetersPerSecond = 0.1f
-                bearingAccuracyDegrees = 0.1f
+    private fun injectMockLocations(latitude: Double, longitude: Double) {
+        val nowMillis = System.currentTimeMillis()
+        val nowNanos = SystemClock.elapsedRealtimeNanos()
+
+        for (provider in registeredProviders.toList()) {
+            val mockLocation = Location(provider).apply {
+                this.latitude = latitude
+                this.longitude = longitude
+                altitude = 0.0
+                accuracy = 1.0f
+                speed = 0.0f
+                bearing = 0.0f
+                time = nowMillis
+                elapsedRealtimeNanos = nowNanos
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    verticalAccuracyMeters = 1.0f
+                    speedAccuracyMetersPerSecond = 0.1f
+                    bearingAccuracyDegrees = 0.1f
+                }
+            }
+            locationManager.setTestProviderLocation(provider, mockLocation)
+        }
+    }
+
+    private fun removeTestProvidersSafely() {
+        for (provider in registeredProviders.toList()) {
+            try {
+                locationManager.setTestProviderEnabled(provider, false)
+                locationManager.removeTestProvider(provider)
+            } catch (_: SecurityException) {
+                // Ignored when mock permission is revoked.
+            } catch (_: IllegalArgumentException) {
+                // Ignored if provider is already removed.
             }
         }
-        locationManager.setTestProviderLocation(LocationManager.GPS_PROVIDER, mockLocation)
-    }
-
-    private fun removeTestProviderSafely() {
-        if (!isProviderRegistered) return
-        try {
-            locationManager.setTestProviderEnabled(LocationManager.GPS_PROVIDER, false)
-            locationManager.removeTestProvider(LocationManager.GPS_PROVIDER)
-        } catch (_: SecurityException) {
-            // Ignored when mock permission is revoked.
-        } catch (_: IllegalArgumentException) {
-            // Ignored if provider is already removed.
-        } finally {
-            isProviderRegistered = false
-        }
+        registeredProviders.clear()
     }
 
     private fun notifyDeveloperOptionsRequired() {
