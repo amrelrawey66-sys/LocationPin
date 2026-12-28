@@ -12,11 +12,13 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -34,11 +36,13 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 class MapPickerActivity : AppCompatActivity() {
 
     private lateinit var etMapSearch: TextInputEditText
     private lateinit var btnMapSearch: MaterialButton
+    private lateinit var layoutQuickCities: LinearLayout
     private lateinit var btnLayerNormal: MaterialButton
     private lateinit var btnLayerSatellite: MaterialButton
     private lateinit var btnLayerHybrid: MaterialButton
@@ -53,13 +57,24 @@ class MapPickerActivity : AppCompatActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val searchExecutor = Executors.newSingleThreadExecutor()
     private val reverseGeocodeExecutor = Executors.newSingleThreadExecutor()
+    private var pendingReverseRunnable: Runnable? = null
 
-    private var selectedLat: Double = 33.8938
-    private var selectedLon: Double = 35.5418
+    // Default center: Kuwait City (29.3759, 47.9774)
+    private var selectedLat: Double = 29.3759
+    private var selectedLon: Double = 47.9774
+
+    private data class SearchCandidate(
+        val lat: Double,
+        val lon: Double,
+        val label: String,
+        val shortName: String,
+        val priorityBoost: Int
+    )
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         val storage = LocationStorage(this)
+        storage.applySavedLanguage()
         storage.applySavedTheme()
         storage.applyAccentTheme(this, noActionBar = false)
         super.onCreate(savedInstanceState)
@@ -68,6 +83,7 @@ class MapPickerActivity : AppCompatActivity() {
 
         etMapSearch = findViewById(R.id.etMapSearch)
         btnMapSearch = findViewById(R.id.btnMapSearch)
+        layoutQuickCities = findViewById(R.id.layoutQuickCities)
         btnLayerNormal = findViewById(R.id.btnLayerNormal)
         btnLayerSatellite = findViewById(R.id.btnLayerSatellite)
         btnLayerHybrid = findViewById(R.id.btnLayerHybrid)
@@ -79,25 +95,37 @@ class MapPickerActivity : AppCompatActivity() {
         btnConfirmMapLocation = findViewById(R.id.btnConfirmMapLocation)
         btnPreviewInGoogleMaps = findViewById(R.id.btnPreviewInGoogleMaps)
 
-        selectedLat = intent.getDoubleExtra(EXTRA_INIT_LAT, 33.8938)
-        selectedLon = intent.getDoubleExtra(EXTRA_INIT_LON, 35.5418)
+        selectedLat = intent.getDoubleExtra(EXTRA_INIT_LAT, 29.3759)
+        selectedLon = intent.getDoubleExtra(EXTRA_INIT_LON, 47.9774)
         val initName = intent.getStringExtra(EXTRA_INIT_NAME).orEmpty()
         if (initName.isNotEmpty()) {
             etMapLocationName.setText(initName)
         }
         updateCoordsLabel()
-        fetchReverseAddress(selectedLat, selectedLon)
+        scheduleReverseAddress(selectedLat, selectedLon)
+        setupQuickCityChips()
 
+        // Smooth 60fps WebView map settings (no WebView zoom fighting Leaflet touch)
         webViewMap.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        webViewMap.settings.javaScriptEnabled = true
-        webViewMap.settings.domStorageEnabled = true
-        webViewMap.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+        webViewMap.isVerticalScrollBarEnabled = false
+        webViewMap.isHorizontalScrollBarEnabled = false
+        webViewMap.overScrollMode = View.OVER_SCROLL_NEVER
+        webViewMap.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
         webViewMap.webViewClient = WebViewClient()
         webViewMap.webChromeClient = WebChromeClient()
         webViewMap.addJavascriptInterface(MapBridge(), "AndroidMap")
         webViewMap.loadDataWithBaseURL(
             "https://maps.google.com",
-            buildGoogleStyleLeafletHtml(selectedLat, selectedLon),
+            buildSmoothGoogleLeafletHtml(selectedLat, selectedLon),
             "text/html",
             "UTF-8",
             null
@@ -165,6 +193,60 @@ class MapPickerActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupQuickCityChips() {
+        val quickCities = listOf(
+            Triple("الكويت", 29.3759, 47.9774),
+            Triple("حولي", 29.3328, 48.0286),
+            Triple("السالمية", 29.3339, 48.0761),
+            Triple("الفروانية", 29.2775, 47.9586),
+            Triple("الأحمدي", 29.0769, 48.0838),
+            Triple("الجهراء", 29.3375, 47.6581),
+            Triple("القاهرة", 30.0444, 31.2357),
+            Triple("الجيزة", 30.0131, 31.2089),
+            Triple("الإسكندرية", 31.2001, 29.9187),
+            Triple("المنصورة", 31.0409, 31.3785),
+            Triple("دبي", 25.2048, 55.2708),
+            Triple("الرياض", 24.7136, 46.6753)
+        )
+        val density = resources.displayMetrics.density
+        layoutQuickCities.removeAllViews()
+        for ((cityName, lat, lon) in quickCities) {
+            val chip = MaterialButton(
+                this,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle
+            ).apply {
+                text = cityName
+                textSize = 11f
+                minWidth = 0
+                minimumWidth = 0
+                insetTop = 0
+                insetBottom = 0
+                setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
+                cornerRadius = (16 * density).toInt()
+                setTextColor(ContextCompat.getColor(this@MapPickerActivity, R.color.text_primary))
+                strokeColor = ContextCompat.getColorStateList(this@MapPickerActivity, R.color.card_stroke)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    (32 * density).toInt()
+                ).apply {
+                    marginEnd = (6 * density).toInt()
+                }
+                setOnClickListener {
+                    selectedLat = lat
+                    selectedLon = lon
+                    updateCoordsLabel()
+                    scheduleReverseAddress(lat, lon)
+                    if (etMapLocationName.text.isNullOrBlank()) {
+                        etMapLocationName.setText(cityName)
+                    }
+                    webViewMap.evaluateJavascript("setPin($lat, $lon, 13);", null)
+                }
+            }
+            layoutQuickCities.addView(chip)
+        }
+    }
+
     private fun highlightLayerButton(activeBtn: MaterialButton) {
         val all = listOf(btnLayerNormal, btnLayerSatellite, btnLayerHybrid)
         for (btn in all) {
@@ -194,7 +276,7 @@ class MapPickerActivity : AppCompatActivity() {
                     selectedLat = loc.latitude
                     selectedLon = loc.longitude
                     updateCoordsLabel()
-                    fetchReverseAddress(selectedLat, selectedLon)
+                    scheduleReverseAddress(selectedLat, selectedLon)
                     webViewMap.evaluateJavascript("setPin($selectedLat, $selectedLon, 16);", null)
                 } else {
                     Toast.makeText(this, getString(R.string.toast_location_fetch_failed), Toast.LENGTH_SHORT).show()
@@ -208,6 +290,7 @@ class MapPickerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        pendingReverseRunnable?.let { mainHandler.removeCallbacks(it) }
         searchExecutor.shutdownNow()
         reverseGeocodeExecutor.shutdownNow()
         super.onDestroy()
@@ -215,6 +298,13 @@ class MapPickerActivity : AppCompatActivity() {
 
     private fun updateCoordsLabel() {
         tvMapSelectedCoords.text = String.format(Locale.US, "%.6f, %.6f", selectedLat, selectedLon)
+    }
+
+    private fun scheduleReverseAddress(lat: Double, lon: Double) {
+        pendingReverseRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable { fetchReverseAddress(lat, lon) }
+        pendingReverseRunnable = r
+        mainHandler.postDelayed(r, 450L)
     }
 
     private fun fetchReverseAddress(lat: Double, lon: Double) {
@@ -228,7 +318,7 @@ class MapPickerActivity : AppCompatActivity() {
                     geocoder.getFromLocation(lat, lon, 1) { list ->
                         val addr = list.firstOrNull()
                         if (addr != null) {
-                            res = listOfNotNull(addr.locality, addr.adminArea, addr.countryName)
+                            res = listOfNotNull(addr.subLocality, addr.locality, addr.adminArea, addr.countryName)
                                 .distinct()
                                 .joinToString("، ")
                         }
@@ -240,7 +330,7 @@ class MapPickerActivity : AppCompatActivity() {
                     @Suppress("DEPRECATION")
                     val addr = geocoder.getFromLocation(lat, lon, 1)?.firstOrNull()
                     if (addr != null) {
-                        listOfNotNull(addr.locality, addr.adminArea, addr.countryName)
+                        listOfNotNull(addr.subLocality, addr.locality, addr.adminArea, addr.countryName)
                             .distinct()
                             .joinToString("، ")
                     } else null
@@ -261,23 +351,29 @@ class MapPickerActivity : AppCompatActivity() {
         }
     }
 
+    private fun hideKeyboard() {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+        currentFocus?.windowToken?.let { imm?.hideSoftInputFromWindow(it, 0) }
+    }
+
     private fun performSearch() {
         val query = etMapSearch.text?.toString()?.trim().orEmpty()
         if (query.isEmpty()) return
+        hideKeyboard()
 
         // Direct coordinate paste inside map search bar!
         CoordinateParser.parsePlainCoordinates(query)?.let { (lat, lon) ->
             selectedLat = lat
             selectedLon = lon
             updateCoordsLabel()
-            fetchReverseAddress(lat, lon)
+            scheduleReverseAddress(lat, lon)
             webViewMap.evaluateJavascript("setPin($lat, $lon, 16);", null)
             return
         }
 
         btnMapSearch.isEnabled = false
         searchExecutor.execute {
-            val candidates = searchMultipleCandidates(query)
+            val candidates = searchWorldwideWithKuwaitEgyptFocus(query)
 
             mainHandler.post {
                 if (isFinishing || isDestroyed) return@post
@@ -294,7 +390,7 @@ class MapPickerActivity : AppCompatActivity() {
                         applyPickedCandidate(candidates[0], query)
                     }
                     else -> {
-                        val labels = candidates.map { it.third }.toTypedArray()
+                        val labels = candidates.map { it.label }.toTypedArray()
                         AlertDialog.Builder(this)
                             .setTitle("اختر المكان الدقيق")
                             .setItems(labels) { _, which ->
@@ -308,140 +404,189 @@ class MapPickerActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyPickedCandidate(candidate: Triple<Double, Double, String>, fallbackQuery: String) {
-        val (foundLat, foundLon, displayName) = candidate
-        selectedLat = foundLat
-        selectedLon = foundLon
+    private fun applyPickedCandidate(candidate: SearchCandidate, fallbackQuery: String) {
+        selectedLat = candidate.lat
+        selectedLon = candidate.lon
         updateCoordsLabel()
-        fetchReverseAddress(foundLat, foundLon)
+        scheduleReverseAddress(candidate.lat, candidate.lon)
         if (etMapLocationName.text.isNullOrBlank()) {
-            etMapLocationName.setText(displayName.substringBefore("،").ifBlank { fallbackQuery })
+            etMapLocationName.setText(candidate.shortName.ifBlank { fallbackQuery })
         }
-        webViewMap.evaluateJavascript("setPin($foundLat, $foundLon, 16);", null)
+        webViewMap.evaluateJavascript("setPin(${candidate.lat}, ${candidate.lon}, 16);", null)
     }
 
-    private fun searchMultipleCandidates(query: String): List<Triple<Double, Double, String>> {
-        val results = mutableListOf<Triple<Double, Double, String>>()
-        // 1. Photon worldwide (fast & returns rich city+country labels)
-        var conn: HttpURLConnection? = null
-        try {
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = URL("https://photon.komoot.io/api/?q=$encoded&limit=5")
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 7000
-                readTimeout = 7000
-                setRequestProperty("User-Agent", "LocationPinAndroidApp/5.0")
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val features = JSONObject(body).optJSONArray("features")
-            if (features != null) {
-                for (i in 0 until features.length()) {
-                    val f = features.optJSONObject(i) ?: continue
-                    val coords = f.getJSONObject("geometry").getJSONArray("coordinates")
-                    val props = f.optJSONObject("properties")
-                    val label = listOfNotNull(
-                        props?.optString("name")?.takeIf { it.isNotBlank() },
-                        props?.optString("city")?.takeIf { it.isNotBlank() },
-                        props?.optString("country")?.takeIf { it.isNotBlank() }
-                    ).distinct().joinToString("، ").ifBlank { query }
-                    results.add(Triple(coords.getDouble(1), coords.getDouble(0), label))
-                }
-            }
-        } catch (_: Exception) {
-            // Fall through to Android Geocoder.
-        } finally {
-            conn?.disconnect()
+    /**
+     * Multi-engine search prioritizing Kuwait & Egypt matches while returning full worldwide results.
+     */
+    private fun searchWorldwideWithKuwaitEgyptFocus(query: String): List<SearchCandidate> {
+        val rawResults = mutableListOf<SearchCandidate>()
+
+        // 1. Android Geocoder (Google's own database — best for Kuwait blocks/streets & Egypt areas!)
+        rawResults.addAll(searchAndroidGeocoderList(query, Locale("ar")))
+        rawResults.addAll(searchAndroidGeocoderList(query, Locale.US))
+
+        // If user typed a short area name without specifying country, also check Kuwait & Egypt explicitly
+        val lower = query.lowercase(Locale.US)
+        val mentionsCountry = lower.contains("كويت") || lower.contains("kuwait") ||
+            lower.contains("مصر") || lower.contains("egypt") ||
+            lower.contains("لبنان") || lower.contains("lebanon") ||
+            lower.contains("سعود") || lower.contains("saudi") ||
+            lower.contains("امارات") || lower.contains("uae") || lower.contains("dubai")
+        if (!mentionsCountry && rawResults.size < 3) {
+            rawResults.addAll(searchAndroidGeocoderList("$query, الكويت", Locale("ar")))
+            rawResults.addAll(searchAndroidGeocoderList("$query, مصر", Locale("ar")))
         }
 
-        if (results.isNotEmpty()) return results
+        // 2. Nominatim worldwide (Arabic + English)
+        if (rawResults.size < 5) {
+            rawResults.addAll(searchNominatimList(query))
+        }
 
-        searchWithAndroidGeocoder(query, Locale.US)?.let { results.add(it) }
-        if (results.isEmpty()) {
-            searchWithAndroidGeocoder(query, Locale.getDefault())?.let { results.add(it) }
+        // 3. Photon worldwide fallback
+        if (rawResults.size < 3) {
+            rawResults.addAll(searchPhotonList(query))
         }
-        if (results.isEmpty()) {
-            searchWithNominatim(query)?.let { results.add(it) }
+
+        // Deduplicate results within ~500m and sort with Kuwait & Egypt priority boost
+        val deduped = mutableListOf<SearchCandidate>()
+        for (c in rawResults.sortedByDescending { it.priorityBoost }) {
+            val isDuplicate = deduped.any {
+                abs(it.lat - c.lat) < 0.005 && abs(it.lon - c.lon) < 0.005
+            }
+            if (!isDuplicate) {
+                deduped.add(c)
+                if (deduped.size >= 6) break
+            }
         }
-        return results
+        return deduped
     }
 
-    private fun searchWithAndroidGeocoder(query: String, locale: Locale): Triple<Double, Double, String>? {
-        if (!Geocoder.isPresent()) return null
+    private fun computeRegionBoost(countryCode: String?, label: String): Int {
+        val cc = countryCode?.uppercase(Locale.US).orEmpty()
+        val l = label.lowercase(Locale.US)
+        return when {
+            cc == "KW" || l.contains("الكويت") || l.contains("kuwait") -> 100
+            cc == "EG" || l.contains("مصر") || l.contains("egypt") -> 95
+            else -> 10
+        }
+    }
+
+    private fun searchAndroidGeocoderList(query: String, locale: Locale): List<SearchCandidate> {
+        if (!Geocoder.isPresent()) return emptyList()
         return try {
             val geocoder = Geocoder(this, locale)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                var result: Triple<Double, Double, String>? = null
+            val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                var list: List<android.location.Address> = emptyList()
                 val latch = CountDownLatch(1)
-                geocoder.getFromLocationName(query, 1) { addresses ->
-                    val first = addresses.firstOrNull()
-                    if (first != null) {
-                        val name = first.featureName ?: first.locality ?: first.countryName ?: query
-                        result = Triple(first.latitude, first.longitude, name)
-                    }
+                geocoder.getFromLocationName(query, 5) { res ->
+                    list = res
                     latch.countDown()
                 }
-                latch.await(5, TimeUnit.SECONDS)
-                result
+                latch.await(4, TimeUnit.SECONDS)
+                list
             } else {
                 @Suppress("DEPRECATION")
-                val addresses = geocoder.getFromLocationName(query, 1)
-                val first = addresses?.firstOrNull() ?: return null
-                val name = first.featureName ?: first.locality ?: first.countryName ?: query
-                Triple(first.latitude, first.longitude, name)
+                geocoder.getFromLocationName(query, 5).orEmpty()
+            }
+
+            addresses.map { addr ->
+                val shortName = addr.featureName ?: addr.subLocality ?: addr.locality ?: query
+                val label = listOfNotNull(
+                    addr.featureName,
+                    addr.subLocality,
+                    addr.locality,
+                    addr.adminArea,
+                    addr.countryName
+                ).distinct().joinToString("، ").ifBlank { query }
+                SearchCandidate(
+                    lat = addr.latitude,
+                    lon = addr.longitude,
+                    label = label,
+                    shortName = shortName,
+                    priorityBoost = computeRegionBoost(addr.countryCode, label) + 10
+                )
             }
         } catch (_: Exception) {
-            null
+            emptyList()
         }
     }
 
-    private fun searchWithPhoton(query: String): Triple<Double, Double, String>? {
+    private fun searchNominatimList(query: String): List<SearchCandidate> {
         var conn: HttpURLConnection? = null
         return try {
             val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = URL("https://photon.komoot.io/api/?q=$encoded&limit=1")
+            val url = URL("https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&q=$encoded")
             conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 8000
-                setRequestProperty("User-Agent", "LocationPinAndroidApp/4.0")
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val features = JSONObject(body).optJSONArray("features") ?: return null
-            if (features.length() == 0) return null
-            val first = features.getJSONObject(0)
-            val coords = first.getJSONObject("geometry").getJSONArray("coordinates")
-            val lon = coords.getDouble(0)
-            val lat = coords.getDouble(1)
-            val props = first.optJSONObject("properties")
-            val name = props?.optString("name").orEmpty().ifBlank { query }
-            Triple(lat, lon, name)
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn?.disconnect()
-        }
-    }
-
-    private fun searchWithNominatim(query: String): Triple<Double, Double, String>? {
-        var conn: HttpURLConnection? = null
-        return try {
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = URL("https://nominatim.openstreetmap.org/search?format=json&limit=1&q=$encoded")
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 8000
-                setRequestProperty("User-Agent", "LocationPinAndroidApp/4.0 (contact: support@locationpin.app)")
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("User-Agent", "LocationPinAndroidApp/5.2 (support@locationpin.app)")
                 setRequestProperty("Accept-Language", "ar,en")
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val arr = JSONArray(body)
-            if (arr.length() == 0) return null
-            val obj = arr.getJSONObject(0)
-            val lat = obj.optString("lat").toDoubleOrNull() ?: return null
-            val lon = obj.optString("lon").toDoubleOrNull() ?: return null
-            val name = obj.optString("name").ifBlank { query }
-            Triple(lat, lon, name)
+            val list = mutableListOf<SearchCandidate>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+                val display = obj.optString("display_name", query)
+                val shortName = obj.optString("name").ifBlank { display.substringBefore(",") }
+                val cc = obj.optJSONObject("address")?.optString("country_code")
+                list.add(
+                    SearchCandidate(
+                        lat = lat,
+                        lon = lon,
+                        label = display.take(90),
+                        shortName = shortName,
+                        priorityBoost = computeRegionBoost(cc, display)
+                    )
+                )
+            }
+            list
         } catch (_: Exception) {
-            null
+            emptyList()
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun searchPhotonList(query: String): List<SearchCandidate> {
+        var conn: HttpURLConnection? = null
+        return try {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val url = URL("https://photon.komoot.io/api/?q=$encoded&limit=5")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("User-Agent", "LocationPinAndroidApp/5.2")
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val features = JSONObject(body).optJSONArray("features") ?: return emptyList()
+            val list = mutableListOf<SearchCandidate>()
+            for (i in 0 until features.length()) {
+                val f = features.optJSONObject(i) ?: continue
+                val coords = f.getJSONObject("geometry").getJSONArray("coordinates")
+                val props = f.optJSONObject("properties")
+                val shortName = props?.optString("name").orEmpty().ifBlank { query }
+                val label = listOfNotNull(
+                    props?.optString("name")?.takeIf { it.isNotBlank() },
+                    props?.optString("city")?.takeIf { it.isNotBlank() },
+                    props?.optString("country")?.takeIf { it.isNotBlank() }
+                ).distinct().joinToString("، ").ifBlank { query }
+                val cc = props?.optString("countrycode")
+                list.add(
+                    SearchCandidate(
+                        lat = coords.getDouble(1),
+                        lon = coords.getDouble(0),
+                        label = label,
+                        shortName = shortName,
+                        priorityBoost = computeRegionBoost(cc, label)
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
         } finally {
             conn?.disconnect()
         }
@@ -454,12 +599,12 @@ class MapPickerActivity : AppCompatActivity() {
                 selectedLat = lat
                 selectedLon = lon
                 updateCoordsLabel()
-                fetchReverseAddress(lat, lon)
+                scheduleReverseAddress(lat, lon)
             }
         }
     }
 
-    private fun buildGoogleStyleLeafletHtml(lat: Double, lon: Double): String {
+    private fun buildSmoothGoogleLeafletHtml(lat: Double, lon: Double): String {
         return """
             <!DOCTYPE html>
             <html>
@@ -469,7 +614,16 @@ class MapPickerActivity : AppCompatActivity() {
               <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
               <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
               <style>
-                html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; }
+                html, body, #map {
+                  margin: 0; padding: 0; width: 100%; height: 100%;
+                  background: #E5E7EB;
+                  touch-action: none;
+                  -webkit-user-select: none;
+                  user-select: none;
+                }
+                .leaflet-tile {
+                  will-change: transform;
+                }
                 .center-pin {
                   position: fixed;
                   top: 50%;
@@ -501,17 +655,27 @@ class MapPickerActivity : AppCompatActivity() {
               <div class="center-dot"></div>
               <div class="center-pin">📍</div>
               <script>
-                var map = L.map('map', { zoomControl: true, preferCanvas: true }).setView([$lat, $lon], 15);
+                var map = L.map('map', {
+                  zoomControl: true,
+                  preferCanvas: true,
+                  fadeAnimation: false,
+                  zoomAnimation: true,
+                  inertia: true,
+                  inertiaDeceleration: 3000
+                }).setView([$lat, $lon], 14);
 
-                var googleNormal = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&hl=ar&x={x}&y={y}&z={z}', {
-                  maxZoom: 20, subdomains: ['0','1','2','3'], attribution: 'Google Maps'
-                });
-                var googleSat = L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&hl=ar&x={x}&y={y}&z={z}', {
-                  maxZoom: 20, subdomains: ['0','1','2','3'], attribution: 'Google Satellite'
-                });
-                var googleHybrid = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&hl=ar&x={x}&y={y}&z={z}', {
-                  maxZoom: 20, subdomains: ['0','1','2','3'], attribution: 'Google Hybrid'
-                });
+                var tileOpts = {
+                  maxZoom: 20,
+                  subdomains: ['0','1','2','3'],
+                  keepBuffer: 6,
+                  updateWhenIdle: false,
+                  updateWhenZooming: false,
+                  crossOrigin: true
+                };
+
+                var googleNormal = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&hl=ar&x={x}&y={y}&z={z}', tileOpts);
+                var googleSat = L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&hl=ar&x={x}&y={y}&z={z}', tileOpts);
+                var googleHybrid = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&hl=ar&x={x}&y={y}&z={z}', tileOpts);
 
                 var currentLayer = googleNormal.addTo(map);
 
@@ -534,10 +698,10 @@ class MapPickerActivity : AppCompatActivity() {
                 }
                 map.on('moveend', notifyCenter);
                 map.on('click', function(e) {
-                  map.panTo(e.latlng, { animate: true });
+                  map.panTo(e.latlng, { animate: true, duration: 0.25 });
                 });
                 function setPin(lat, lon, zoom) {
-                  map.setView([lat, lon], zoom || 16, { animate: true });
+                  map.setView([lat, lon], zoom || 15, { animate: true });
                   notifyCenter();
                 }
               </script>

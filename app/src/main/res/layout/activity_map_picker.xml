@@ -47,6 +47,24 @@
 
     </LinearLayout>
 
+    <!-- Quick City Shortcut Chips (Kuwait, Egypt & Regional) -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/card_surface"
+        android:scrollbars="none"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="6dp">
+
+        <LinearLayout
+            android:id="@+id/layoutQuickCities"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+
+    </HorizontalScrollView>
+
     <!-- Map Layer & Quick Action Toolbar -->
     <LinearLayout
         android:layout_width="match_parent"
