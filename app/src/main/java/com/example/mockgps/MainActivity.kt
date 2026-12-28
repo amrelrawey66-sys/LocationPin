@@ -24,6 +24,8 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -61,7 +63,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var headerContainer: View
     private lateinit var btnQuickLang: TextView
     private lateinit var btnQuickTheme: TextView
-    private lateinit var btnOpenSettings: TextView
+    private lateinit var btnOpenSettings: View
     private lateinit var cardStatus: MaterialCardView
     private lateinit var tvStatusTitle: TextView
     private lateinit var tvStatusCoords: TextView
@@ -599,9 +601,14 @@ class MainActivity : AppCompatActivity() {
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
                     if (finalResult != null) {
-                        commitManualLocation(finalResult.latitude, finalResult.longitude, resolvedPlaceName)
+                        commitManualLocation(
+                            finalResult.latitude,
+                            finalResult.longitude,
+                            CoordinateParser.shortenPlaceName(resolvedPlaceName) ?: resolvedPlaceName
+                        )
                     } else {
-                        Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
+                        // Stage 2 fallback: resolve JS-rendered Google Maps short links via hidden WebView
+                        resolveUrlWithHiddenWebView(urlInText, customName ?: sharedPlaceName)
                     }
                 }
             }
@@ -615,6 +622,56 @@ class MainActivity : AppCompatActivity() {
         }
 
         commitManualLocation(parsed.first, parsed.second, customName ?: sharedPlaceName)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun resolveUrlWithHiddenWebView(url: String, fallbackName: String?) {
+        val webView = WebView(this)
+        var finished = false
+
+        val timeoutRunnable = Runnable {
+            if (!finished) {
+                finished = true
+                try {
+                    webView.stopLoading()
+                    webView.destroy()
+                } catch (_: Exception) {}
+                Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
+            }
+        }
+        mainHandler.postDelayed(timeoutRunnable, 8000L)
+
+        fun tryExtractFromUrl(candidateUrl: String?, pageTitle: String?) {
+            if (finished || candidateUrl.isNullOrBlank()) return
+            val coords = CoordinateParser.parseCoordinatesFromUrlOrHtml(candidateUrl) ?: return
+            finished = true
+            mainHandler.removeCallbacks(timeoutRunnable)
+            val nameFromUrl = CoordinateParser.extractPlaceNameFromUrl(candidateUrl)
+            val nameFromTitle = CoordinateParser.shortenPlaceName(pageTitle)
+            val bestName = fallbackName ?: nameFromUrl ?: nameFromTitle
+            try {
+                webView.stopLoading()
+                webView.destroy()
+            } catch (_: Exception) {}
+            commitManualLocation(coords.first, coords.second, bestName)
+        }
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            userAgentString =
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        }
+        webView.webViewClient = object : WebViewClient() {
+            override fun doUpdateVisitedHistory(view: WebView?, updatedUrl: String?, isReload: Boolean) {
+                tryExtractFromUrl(updatedUrl, view?.title)
+            }
+
+            override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                tryExtractFromUrl(loadedUrl, view?.title)
+            }
+        }
+        webView.loadUrl(url)
     }
 
     private fun commitManualLocation(lat: Double, lon: Double, suggestedName: String? = null) {

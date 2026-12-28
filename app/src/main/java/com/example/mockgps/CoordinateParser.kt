@@ -49,6 +49,26 @@ object CoordinateParser {
         return text.replace(Regex("""[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]"""), "").trim()
     }
 
+    fun shortenPlaceName(raw: String?): String? {
+        val cleaned = stripBidiAndControl(raw.orEmpty())
+            .substringBefore(" - Google Maps")
+            .substringBefore(" - خرائط Google")
+            .substringBefore(" ·")
+            .substringBefore(",")
+            .substringBefore("،")
+            .trim()
+        val lower = cleaned.lowercase(Locale.US)
+        if (cleaned.length < 2 ||
+            lower == "google maps" ||
+            lower == "maps" ||
+            cleaned.contains("خرائط Google") ||
+            cleaned.contains("خرائط جوجل")
+        ) {
+            return null
+        }
+        return if (cleaned.length > 34) cleaned.take(34).trim() else cleaned
+    }
+
     fun extractPlaceNameFromHtml(html: String): String? {
         val patterns = listOf(
             Regex("""property=["']og:title["']\s+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
@@ -59,25 +79,11 @@ object CoordinateParser {
         )
         for (p in patterns) {
             val raw = p.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-            val cleaned = stripBidiAndControl(
-                raw
-                    .replace("&amp;", "&")
-                    .replace("&#39;", "'")
-                    .replace("&quot;", "\"")
-            )
-                .substringBefore(" - Google Maps")
-                .substringBefore(" - خرائط Google")
-                .substringBefore(" ·")
-                .trim()
-            val lower = cleaned.lowercase(Locale.US)
-            if (cleaned.length in 2..80 &&
-                lower != "google maps" &&
-                lower != "maps" &&
-                !cleaned.contains("خرائط Google") &&
-                !cleaned.contains("خرائط جوجل")
-            ) {
-                return cleaned
-            }
+                .replace("&amp;", "&")
+                .replace("&#39;", "'")
+                .replace("&quot;", "\"")
+            val shortName = shortenPlaceName(raw)
+            if (shortName != null) return shortName
         }
         return null
     }
@@ -94,10 +100,9 @@ object CoordinateParser {
             } catch (_: Exception) {
                 ""
             }
-            if (decoded.length in 2..80 &&
-                !decoded.matches(Regex("""^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$"""))
-            ) {
-                return decoded
+            if (!decoded.matches(Regex("""^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$"""))) {
+                val shortName = shortenPlaceName(decoded)
+                if (shortName != null) return shortName
             }
         }
         return null
@@ -144,6 +149,7 @@ object CoordinateParser {
     fun parseExactPinFromHtml(html: String): Pair<Double, Double>? {
         val exactPinPatterns = listOf(
             Regex("""!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)"""),
+            Regex("""markers=[^"'&]*?(?:%7C|\|)?(-?\d+\.\d+)(?:%2C|,)(-?\d+\.\d+)""", RegexOption.IGNORE_CASE),
             Regex("""\[null,null,(-?\d+\.\d+),(-?\d+\.\d+)\]"""),
             Regex("""\\"latitude\\"\s*:\s*(-?\d+\.\d+)\s*,\s*\\"longitude\\"\s*:\s*(-?\d+\.\d+)"""),
             Regex(""""latitude"\s*:\s*(-?\d+\.\d+)\s*,\s*"longitude"\s*:\s*(-?\d+\.\d+)""")

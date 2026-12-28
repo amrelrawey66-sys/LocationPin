@@ -95,5 +95,16 @@ class CoordinateParserTest {
         assertNotNull(pin)
         assertEquals(33.893812, pin!!.first, 0.0001)
         assertEquals(35.541823, pin.second, 0.0001)
+
+        val markersHtml = """staticmap?center=29.3,47.9&amp;markers=color:red%7C29.303612%2C47.934711"""
+        val markerPin = CoordinateParser.parseExactPinFromHtml(markersHtml)
+        assertNotNull(markerPin)
+        assertEquals(29.303612, markerPin!!.first, 0.0001)
+        assertEquals(47.934711, markerPin.second, 0.0001)
+
+        assertEquals(
+            "شارع مكة المكرمة",
+            CoordinateParser.shortenPlaceName("شارع مكة المكرمة، جسر الكنيسة امام مدرسه الطارق")
+        )
     }
 }
