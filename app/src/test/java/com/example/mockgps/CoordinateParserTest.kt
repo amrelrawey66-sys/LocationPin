@@ -77,4 +77,19 @@ class CoordinateParserTest {
         assertTrue(mediumAlpha > clearAlpha)
         assertTrue(clearAlpha >= 25)
     }
+
+    @Test
+    fun parsesGoogleMapsHtmlStaticMapAndAppInitState() {
+        val html1 = """<meta content="https://maps.google.com/maps/api/staticmap?center=29.3334544%2C48.06730065&amp;zoom=15" itemprop="image">"""
+        val c1 = CoordinateParser.parseCoordinatesFromUrlOrHtml(html1)
+        assertNotNull(c1)
+        assertEquals(29.3334544, c1!!.first, 0.0001)
+        assertEquals(48.06730065, c1.second, 0.0001)
+
+        val html2 = """window.APP_INITIALIZATION_STATE=[[[3000.0,48.06730065,29.333454400000004],[0,0,0]]];"""
+        val c2 = CoordinateParser.parseCoordinatesFromUrlOrHtml(html2)
+        assertNotNull(c2)
+        assertEquals(29.3334544, c2!!.first, 0.0001)
+        assertEquals(48.06730065, c2.second, 0.0001)
+    }
 }

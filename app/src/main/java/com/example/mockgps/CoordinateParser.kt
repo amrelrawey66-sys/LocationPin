@@ -84,8 +84,8 @@ object CoordinateParser {
             Regex("""/search/(-?\d+\.\d+)\s*,\s*\+?(-?\d+\.\d+)"""),
             // OpenStreetMap #map=zoom/LAT/LON
             Regex("""#map=\d+/(-?\d+\.\d+)/(-?\d+\.\d+)"""),
-            // Static map / og:image center=LAT%2CLON
-            Regex("""center=(-?\d+\.\d+)%2C(-?\d+\.\d+)""", RegexOption.IGNORE_CASE),
+            // Static map / og:image center=LAT%2CLON or center=LAT,LON
+            Regex("""center=(-?\d+\.\d+)(?:%2C|,)(-?\d+\.\d+)""", RegexOption.IGNORE_CASE),
             // Google Maps internal JSON arrays
             Regex("""\[null,null,(-?\d+\.\d+),(-?\d+\.\d+)\]"""),
             Regex("""\\"latitude\\"\s*:\s*(-?\d+\.\d+)\s*,\s*\\"longitude\\"\s*:\s*(-?\d+\.\d+)"""),
@@ -98,6 +98,14 @@ object CoordinateParser {
                 val lat = m.groupValues[1].toDoubleOrNull() ?: continue
                 val lon = m.groupValues[2].toDoubleOrNull() ?: continue
                 if (isValidLatLon(lat, lon)) return lat to lon
+            }
+            // Google Maps APP_INITIALIZATION_STATE=[[[zoom, LON, LAT] (note: lon first, lat second!)
+            val appInit = Regex("""APP_INITIALIZATION_STATE=\[\[\[[\d.]+,(-?\d+\.\d+),(-?\d+\.\d+)""")
+                .find(candidate)
+            if (appInit != null) {
+                val lon = appInit.groupValues[1].toDoubleOrNull()
+                val lat = appInit.groupValues[2].toDoubleOrNull()
+                if (lat != null && lon != null && isValidLatLon(lat, lon)) return lat to lon
             }
         }
         return null
@@ -170,10 +178,13 @@ object CoordinateParser {
                     connectTimeout = 10000
                     readTimeout = 10000
                     requestMethod = "GET"
+                    // Use Desktop Chrome UA so maps.app.goo.gl redirects to full Google Maps URL/HTML
+                    // instead of an Android app-deeplink shell.
                     setRequestProperty(
                         "User-Agent",
-                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
                     )
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                     setRequestProperty("Accept-Language", "en-US,en;q=0.9,ar;q=0.8")
                     setRequestProperty("Cookie", "CONSENT=YES+cb.20210720-07-p0.en+FX+410; SOCS=CAI")
                 }
@@ -225,6 +236,24 @@ object CoordinateParser {
 
                 parseCoordinatesFromUrlOrHtml(body)?.let { (lat, lon) ->
                     return ParsedLocationResult(lat, lon, discoveredName) to discoveredName
+                }
+
+                // Follow embedded Google Maps URL if short-link returned an HTML landing page.
+                val embeddedMapsUrl = Regex("""https://(?:www\.)?google\.[^"'\s<>]+/maps/[^"'\s<>]+""")
+                    .find(body)?.value?.replace("&amp;", "&")
+                if (embeddedMapsUrl != null && embeddedMapsUrl != currentUrl) {
+                    currentUrl = embeddedMapsUrl
+                    discoveredName = discoveredName ?: extractPlaceNameFromUrl(currentUrl)
+                    continue
+                }
+
+                // Extract og:title as place name fallback for Geocoder.
+                if (discoveredName == null) {
+                    val ogTitle = Regex("""property=["']og:title["']\s+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                        .find(body)?.groupValues?.getOrNull(1)?.trim()
+                    if (!ogTitle.isNullOrBlank() && !ogTitle.equals("Google Maps", ignoreCase = true)) {
+                        discoveredName = ogTitle.substringBefore(" ·").trim()
+                    }
                 }
                 break
             } catch (_: Exception) {
