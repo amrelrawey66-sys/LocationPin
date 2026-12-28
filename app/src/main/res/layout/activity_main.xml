@@ -104,21 +104,35 @@
                         android:layout_height="wrap_content"
                         android:inputType="text"
                         android:maxLines="1"
-                        android:text="@string/default_location_name" />
+                        android:text="@string/default_location_name"
+                        android:textColor="@color/text_primary" />
 
                 </com.google.android.material.textfield.TextInputLayout>
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnAddNewLocation"
+                    android:id="@+id/btnPickFromMap"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="@string/btn_add_new_location"
+                    android:text="@string/btn_pick_from_map"
                     android:textColor="@android:color/white"
                     app:backgroundTint="@color/status_active_text"
                     app:cornerRadius="8dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAddNewLocation"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp"
+                    android:text="@string/btn_add_new_location"
+                    android:textColor="@color/status_active_text"
+                    app:cornerRadius="8dp"
+                    app:strokeColor="@color/status_active_stroke" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCaptureLocation"
@@ -145,6 +159,7 @@
                         android:layout_height="wrap_content"
                         android:inputType="text"
                         android:maxLines="1"
+                        android:textColor="@color/text_primary"
                         android:textDirection="ltr" />
 
                 </com.google.android.material.textfield.TextInputLayout>

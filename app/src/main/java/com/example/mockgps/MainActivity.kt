@@ -53,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatusCoords: TextView
     private lateinit var btnStopMock: MaterialButton
     private lateinit var etLocationName: TextInputEditText
+    private lateinit var btnPickFromMap: MaterialButton
     private lateinit var btnAddNewLocation: MaterialButton
     private lateinit var btnCaptureLocation: MaterialButton
     private lateinit var etManualCoords: TextInputEditText
@@ -70,6 +71,26 @@ class MainActivity : AppCompatActivity() {
     private var captureTimeoutRunnable: Runnable? = null
     private var isCapturingLocation = false
     private var pendingCaptureAfterPermission = false
+
+    private val mapPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK && result.data != null) {
+            val data = result.data!!
+            val name = data.getStringExtra(MapPickerActivity.RESULT_NAME).orEmpty()
+            val lat = data.getDoubleExtra(MapPickerActivity.RESULT_LAT, Double.NaN)
+            val lon = data.getDoubleExtra(MapPickerActivity.RESULT_LON, Double.NaN)
+            if (!lat.isNaN() && !lon.isNaN()) {
+                val saved = storage.saveOrUpdateLocation(name, lat, lon)
+                Toast.makeText(
+                    this,
+                    "${getString(R.string.toast_location_saved_format, saved.name)} (${formatCoordinates(lat, lon)})",
+                    Toast.LENGTH_LONG
+                ).show()
+                refreshUi()
+            }
+        }
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -100,7 +121,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        title = "Location Pin v1.6"
+        title = "Location Pin v1.7"
 
         storage = LocationStorage(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -111,6 +132,7 @@ class MainActivity : AppCompatActivity() {
         tvStatusCoords = findViewById(R.id.tvStatusCoords)
         btnStopMock = findViewById(R.id.btnStopMock)
         etLocationName = findViewById(R.id.etLocationName)
+        btnPickFromMap = findViewById(R.id.btnPickFromMap)
         btnAddNewLocation = findViewById(R.id.btnAddNewLocation)
         btnCaptureLocation = findViewById(R.id.btnCaptureLocation)
         etManualCoords = findViewById(R.id.etManualCoords)
@@ -119,6 +141,16 @@ class MainActivity : AppCompatActivity() {
         tvEmptyList = findViewById(R.id.tvEmptyList)
         layoutSavedLocations = findViewById(R.id.layoutSavedLocations)
         btnDeveloperOptions = findViewById(R.id.btnDeveloperOptions)
+
+        btnPickFromMap.setOnClickListener {
+            val mapIntent = Intent(this, MapPickerActivity::class.java)
+            val lastSaved = storage.getSavedLocations().firstOrNull()
+            if (lastSaved != null) {
+                mapIntent.putExtra(MapPickerActivity.EXTRA_INIT_LAT, lastSaved.latitude)
+                mapIntent.putExtra(MapPickerActivity.EXTRA_INIT_LON, lastSaved.longitude)
+            }
+            mapPickerLauncher.launch(mapIntent)
+        }
 
         btnAddNewLocation.setOnClickListener {
             showAddLocationDialog()
@@ -381,7 +413,18 @@ class MainActivity : AppCompatActivity() {
                 val code = conn.responseCode
                 if (code in 300..399) {
                     val locationHeader = conn.getHeaderField("Location") ?: break
-                    currentUrl = URL(URL(currentUrl), locationHeader).toString()
+                    val nextUrl = URL(URL(currentUrl), locationHeader).toString()
+                    // Unwrap Google consent redirect if present.
+                    val continueMatch = Regex("""[?&]continue=([^&]+)""").find(nextUrl)
+                    currentUrl = if (continueMatch != null) {
+                        try {
+                            URLDecoder.decode(continueMatch.groupValues[1], "UTF-8")
+                        } catch (_: Exception) {
+                            nextUrl
+                        }
+                    } else {
+                        nextUrl
+                    }
                     discoveredName = discoveredName ?: extractPlaceNameFromUrl(currentUrl)
                     parseCoordinatesFromUrlOrHtml(currentUrl)?.let {
                         return Triple(it.first, it.second, discoveredName)
@@ -389,11 +432,18 @@ class MainActivity : AppCompatActivity() {
                     continue
                 }
 
-                val body = conn.inputStream.bufferedReader().use { reader ->
-                    val buffer = CharArray(65536)
-                    val read = reader.read(buffer)
-                    if (read > 0) String(buffer, 0, read) else ""
+                val sb = StringBuilder()
+                conn.inputStream.bufferedReader().use { reader ->
+                    val chunk = CharArray(8192)
+                    var total = 0
+                    while (total < 400_000) {
+                        val n = reader.read(chunk)
+                        if (n <= 0) break
+                        sb.append(chunk, 0, n)
+                        total += n
+                    }
                 }
+                val body = sb.toString()
                 parseCoordinatesFromUrlOrHtml(body)?.let {
                     return Triple(it.first, it.second, discoveredName)
                 }
@@ -422,6 +472,7 @@ class MainActivity : AppCompatActivity() {
             Regex("""[?&](?:q|ll|center|destination|sll)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)"""),
             Regex("""/search/(-?\d+\.\d+)\s*,\s*\+?(-?\d+\.\d+)"""),
             Regex("""center=(-?\d+\.\d+)%2C(-?\d+\.\d+)""", RegexOption.IGNORE_CASE),
+            Regex("""\[null,null,(-?\d+\.\d+),(-?\d+\.\d+)\]"""),
             Regex("""\\"latitude\\"\s*:\s*(-?\d+\.\d+)\s*,\s*\\"longitude\\"\s*:\s*(-?\d+\.\d+)"""),
             Regex(""""latitude"\s*:\s*(-?\d+\.\d+)\s*,\s*"longitude"\s*:\s*(-?\d+\.\d+)""")
         )
