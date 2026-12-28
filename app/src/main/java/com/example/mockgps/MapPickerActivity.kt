@@ -1,12 +1,16 @@
 package com.example.mockgps
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.location.Geocoder
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -15,6 +19,8 @@ import android.webkit.WebViewClient
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.google.android.gms.location.LocationServices
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
 import org.json.JSONArray
@@ -31,35 +37,50 @@ class MapPickerActivity : AppCompatActivity() {
 
     private lateinit var etMapSearch: TextInputEditText
     private lateinit var btnMapSearch: MaterialButton
+    private lateinit var btnLayerNormal: MaterialButton
+    private lateinit var btnLayerSatellite: MaterialButton
+    private lateinit var btnLayerHybrid: MaterialButton
+    private lateinit var btnMapMyLocation: MaterialButton
     private lateinit var webViewMap: WebView
     private lateinit var tvMapSelectedCoords: TextView
+    private lateinit var tvMapSelectedAddress: TextView
     private lateinit var etMapLocationName: TextInputEditText
     private lateinit var btnConfirmMapLocation: MaterialButton
+    private lateinit var btnPreviewInGoogleMaps: MaterialButton
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val searchExecutor = Executors.newSingleThreadExecutor()
+    private val reverseGeocodeExecutor = Executors.newSingleThreadExecutor()
 
-    // Default center: Bourj Hammoud, Lebanon (33.8938, 35.5418)
     private var selectedLat: Double = 33.8938
     private var selectedLon: Double = 35.5418
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
-        LocationStorage(this).applySavedTheme()
+        val storage = LocationStorage(this)
+        storage.applySavedTheme()
+        storage.applyAccentTheme(this, noActionBar = false)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_map_picker)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
         etMapSearch = findViewById(R.id.etMapSearch)
         btnMapSearch = findViewById(R.id.btnMapSearch)
+        btnLayerNormal = findViewById(R.id.btnLayerNormal)
+        btnLayerSatellite = findViewById(R.id.btnLayerSatellite)
+        btnLayerHybrid = findViewById(R.id.btnLayerHybrid)
+        btnMapMyLocation = findViewById(R.id.btnMapMyLocation)
         webViewMap = findViewById(R.id.webViewMap)
         tvMapSelectedCoords = findViewById(R.id.tvMapSelectedCoords)
+        tvMapSelectedAddress = findViewById(R.id.tvMapSelectedAddress)
         etMapLocationName = findViewById(R.id.etMapLocationName)
         btnConfirmMapLocation = findViewById(R.id.btnConfirmMapLocation)
+        btnPreviewInGoogleMaps = findViewById(R.id.btnPreviewInGoogleMaps)
 
         selectedLat = intent.getDoubleExtra(EXTRA_INIT_LAT, 33.8938)
         selectedLon = intent.getDoubleExtra(EXTRA_INIT_LON, 35.5418)
         updateCoordsLabel()
+        fetchReverseAddress(selectedLat, selectedLon)
 
         webViewMap.settings.javaScriptEnabled = true
         webViewMap.settings.domStorageEnabled = true
@@ -67,8 +88,8 @@ class MapPickerActivity : AppCompatActivity() {
         webViewMap.webChromeClient = WebChromeClient()
         webViewMap.addJavascriptInterface(MapBridge(), "AndroidMap")
         webViewMap.loadDataWithBaseURL(
-            "https://openstreetmap.org",
-            buildLeafletHtml(selectedLat, selectedLon),
+            "https://maps.google.com",
+            buildGoogleStyleLeafletHtml(selectedLat, selectedLon),
             "text/html",
             "UTF-8",
             null
@@ -84,6 +105,46 @@ class MapPickerActivity : AppCompatActivity() {
             }
         }
 
+        btnLayerNormal.setOnClickListener {
+            webViewMap.evaluateJavascript("setLayer('normal');", null)
+            highlightLayerButton(btnLayerNormal)
+        }
+        btnLayerSatellite.setOnClickListener {
+            webViewMap.evaluateJavascript("setLayer('satellite');", null)
+            highlightLayerButton(btnLayerSatellite)
+        }
+        btnLayerHybrid.setOnClickListener {
+            webViewMap.evaluateJavascript("setLayer('hybrid');", null)
+            highlightLayerButton(btnLayerHybrid)
+        }
+
+        btnMapMyLocation.setOnClickListener { flyToMyCurrentLocation() }
+
+        btnPreviewInGoogleMaps.setOnClickListener {
+            val label = URLEncoder.encode(
+                etMapLocationName.text?.toString()?.trim().orEmpty().ifBlank { "Location Pin" },
+                "UTF-8"
+            )
+            val uri = Uri.parse("geo:$selectedLat,$selectedLon?q=$selectedLat,$selectedLon($label)")
+            val mapIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage("com.google.android.apps.maps")
+            }
+            try {
+                startActivity(mapIntent)
+            } catch (_: Exception) {
+                try {
+                    startActivity(
+                        Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://www.google.com/maps/search/?api=1&query=$selectedLat,$selectedLon")
+                        )
+                    )
+                } catch (_: Exception) {
+                    // Ignore.
+                }
+            }
+        }
+
         btnConfirmMapLocation.setOnClickListener {
             val name = etMapLocationName.text?.toString()?.trim().orEmpty()
             val result = Intent().apply {
@@ -96,6 +157,43 @@ class MapPickerActivity : AppCompatActivity() {
         }
     }
 
+    private fun highlightLayerButton(activeBtn: MaterialButton) {
+        val all = listOf(btnLayerNormal, btnLayerSatellite, btnLayerHybrid)
+        for (btn in all) {
+            if (btn == activeBtn) {
+                btn.setTextColor(ContextCompat.getColor(this, R.color.primary_blue))
+                btn.strokeColor = ContextCompat.getColorStateList(this, R.color.primary_blue)
+            } else {
+                btn.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+                btn.strokeColor = ContextCompat.getColorStateList(this, R.color.card_stroke)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun flyToMyCurrentLocation() {
+        val fineGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!fineGranted) {
+            Toast.makeText(this, getString(R.string.toast_location_permission_required), Toast.LENGTH_SHORT).show()
+            return
+        }
+        LocationServices.getFusedLocationProviderClient(this).lastLocation
+            .addOnSuccessListener { loc ->
+                if (loc != null) {
+                    selectedLat = loc.latitude
+                    selectedLon = loc.longitude
+                    updateCoordsLabel()
+                    fetchReverseAddress(selectedLat, selectedLon)
+                    webViewMap.evaluateJavascript("setPin($selectedLat, $selectedLon, 16);", null)
+                } else {
+                    Toast.makeText(this, getString(R.string.toast_location_fetch_failed), Toast.LENGTH_SHORT).show()
+                }
+            }
+    }
+
     override fun onSupportNavigateUp(): Boolean {
         finish()
         return true
@@ -103,6 +201,7 @@ class MapPickerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         searchExecutor.shutdownNow()
+        reverseGeocodeExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -110,13 +209,68 @@ class MapPickerActivity : AppCompatActivity() {
         tvMapSelectedCoords.text = String.format(Locale.US, "%.6f, %.6f", selectedLat, selectedLon)
     }
 
+    private fun fetchReverseAddress(lat: Double, lon: Double) {
+        if (!Geocoder.isPresent()) return
+        reverseGeocodeExecutor.execute {
+            val addressText = try {
+                val geocoder = Geocoder(this, Locale("ar"))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    var res: String? = null
+                    val latch = CountDownLatch(1)
+                    geocoder.getFromLocation(lat, lon, 1) { list ->
+                        val addr = list.firstOrNull()
+                        if (addr != null) {
+                            res = listOfNotNull(addr.locality, addr.adminArea, addr.countryName)
+                                .distinct()
+                                .joinToString("، ")
+                        }
+                        latch.countDown()
+                    }
+                    latch.await(4, TimeUnit.SECONDS)
+                    res
+                } else {
+                    @Suppress("DEPRECATION")
+                    val addr = geocoder.getFromLocation(lat, lon, 1)?.firstOrNull()
+                    if (addr != null) {
+                        listOfNotNull(addr.locality, addr.adminArea, addr.countryName)
+                            .distinct()
+                            .joinToString("، ")
+                    } else null
+                }
+            } catch (_: Exception) {
+                null
+            }
+
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                if (!addressText.isNullOrBlank()) {
+                    tvMapSelectedAddress.text = addressText
+                    tvMapSelectedAddress.visibility = View.VISIBLE
+                } else {
+                    tvMapSelectedAddress.visibility = View.GONE
+                }
+            }
+        }
+    }
+
     private fun performSearch() {
         val query = etMapSearch.text?.toString()?.trim().orEmpty()
         if (query.isEmpty()) return
 
+        // Direct coordinate paste inside map search bar!
+        CoordinateParser.parsePlainCoordinates(query)?.let { (lat, lon) ->
+            selectedLat = lat
+            selectedLon = lon
+            updateCoordsLabel()
+            fetchReverseAddress(lat, lon)
+            webViewMap.evaluateJavascript("setPin($lat, $lon, 16);", null)
+            return
+        }
+
         btnMapSearch.isEnabled = false
         searchExecutor.execute {
-            val result = searchWithAndroidGeocoder(query)
+            val result = searchWithAndroidGeocoder(query, Locale.US)
+                ?: searchWithAndroidGeocoder(query, Locale.getDefault())
                 ?: searchWithPhoton(query)
                 ?: searchWithNominatim(query)
 
@@ -128,10 +282,11 @@ class MapPickerActivity : AppCompatActivity() {
                     selectedLat = foundLat
                     selectedLon = foundLon
                     updateCoordsLabel()
+                    fetchReverseAddress(foundLat, foundLon)
                     if (etMapLocationName.text.isNullOrBlank()) {
                         etMapLocationName.setText(displayName.ifBlank { query })
                     }
-                    webViewMap.evaluateJavascript("setPin($foundLat, $foundLon, 16);", null)
+                    webViewMap.evaluateJavascript("setPin($foundLat, $foundLon, 15);", null)
                 } else {
                     Toast.makeText(
                         this,
@@ -143,17 +298,17 @@ class MapPickerActivity : AppCompatActivity() {
         }
     }
 
-    private fun searchWithAndroidGeocoder(query: String): Triple<Double, Double, String>? {
+    private fun searchWithAndroidGeocoder(query: String, locale: Locale): Triple<Double, Double, String>? {
         if (!Geocoder.isPresent()) return null
         return try {
-            val geocoder = Geocoder(this, Locale.getDefault())
+            val geocoder = Geocoder(this, locale)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 var result: Triple<Double, Double, String>? = null
                 val latch = CountDownLatch(1)
                 geocoder.getFromLocationName(query, 1) { addresses ->
                     val first = addresses.firstOrNull()
                     if (first != null) {
-                        val name = first.featureName ?: first.locality ?: query
+                        val name = first.featureName ?: first.locality ?: first.countryName ?: query
                         result = Triple(first.latitude, first.longitude, name)
                     }
                     latch.countDown()
@@ -164,7 +319,7 @@ class MapPickerActivity : AppCompatActivity() {
                 @Suppress("DEPRECATION")
                 val addresses = geocoder.getFromLocationName(query, 1)
                 val first = addresses?.firstOrNull() ?: return null
-                val name = first.featureName ?: first.locality ?: query
+                val name = first.featureName ?: first.locality ?: first.countryName ?: query
                 Triple(first.latitude, first.longitude, name)
             }
         } catch (_: Exception) {
@@ -180,7 +335,7 @@ class MapPickerActivity : AppCompatActivity() {
             conn = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "LocationPinAndroidApp/1.9")
+                setRequestProperty("User-Agent", "LocationPinAndroidApp/4.0")
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val features = JSONObject(body).optJSONArray("features") ?: return null
@@ -207,7 +362,7 @@ class MapPickerActivity : AppCompatActivity() {
             conn = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "LocationPinAndroidApp/1.9 (contact: support@locationpin.app)")
+                setRequestProperty("User-Agent", "LocationPinAndroidApp/4.0 (contact: support@locationpin.app)")
                 setRequestProperty("Accept-Language", "ar,en")
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -232,11 +387,12 @@ class MapPickerActivity : AppCompatActivity() {
                 selectedLat = lat
                 selectedLon = lon
                 updateCoordsLabel()
+                fetchReverseAddress(lat, lon)
             }
         }
     }
 
-    private fun buildLeafletHtml(lat: Double, lon: Double): String {
+    private fun buildGoogleStyleLeafletHtml(lat: Double, lon: Double): String {
         return """
             <!DOCTYPE html>
             <html>
@@ -252,18 +408,38 @@ class MapPickerActivity : AppCompatActivity() {
             <body>
               <div id="map"></div>
               <script>
-                var map = L.map('map').setView([$lat, $lon], 14);
-                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                  maxZoom: 19,
-                  attribution: '© OpenStreetMap'
-                }).addTo(map);
+                var map = L.map('map', { zoomControl: true }).setView([$lat, $lon], 14);
+
+                var googleNormal = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&hl=ar&x={x}&y={y}&z={z}', {
+                  maxZoom: 20, subdomains: ['0','1','2','3'], attribution: 'Google Maps'
+                });
+                var googleSat = L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&hl=ar&x={x}&y={y}&z={z}', {
+                  maxZoom: 20, subdomains: ['0','1','2','3'], attribution: 'Google Satellite'
+                });
+                var googleHybrid = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&hl=ar&x={x}&y={y}&z={z}', {
+                  maxZoom: 20, subdomains: ['0','1','2','3'], attribution: 'Google Hybrid'
+                });
+
+                var currentLayer = googleNormal.addTo(map);
+
+                function setLayer(type) {
+                  map.removeLayer(currentLayer);
+                  if (type === 'satellite') {
+                    currentLayer = googleSat.addTo(map);
+                  } else if (type === 'hybrid') {
+                    currentLayer = googleHybrid.addTo(map);
+                  } else {
+                    currentLayer = googleNormal.addTo(map);
+                  }
+                }
+
                 var marker = L.marker([$lat, $lon], { draggable: true }).addTo(map);
                 function notify(latlng) {
                   if (window.AndroidMap) {
                     window.AndroidMap.onPinMoved(latlng.lat, latlng.lng);
                   }
                 }
-                marker.on('dragend', function(e) {
+                marker.on('dragend', function() {
                   notify(marker.getLatLng());
                 });
                 map.on('click', function(e) {

@@ -136,6 +136,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         storage = LocationStorage(this)
         storage.applySavedTheme()
+        storage.applyAccentTheme(this, noActionBar = true)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
@@ -299,16 +300,35 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        btnLiveVerify.isEnabled = false
+        Toast.makeText(this, getString(R.string.verifying_live_location), Toast.LENGTH_SHORT).show()
+
         val activeState = storage.getActiveMockState()
         val gpsLoc = try {
             locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
         } catch (_: Exception) {
             null
         }
+        val netLoc = try {
+            locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+        } catch (_: Exception) {
+            null
+        }
+        val fusedSysLoc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                locationManager.getLastKnownLocation(LocationManager.FUSED_PROVIDER)
+            } catch (_: Exception) {
+                null
+            }
+        } else null
 
-        fusedLocationClient.lastLocation
+        val tokenSource = CancellationTokenSource()
+        fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, tokenSource.token)
             .addOnCompleteListener { task ->
+                if (isFinishing || isDestroyed) return@addOnCompleteListener
+                btnLiveVerify.isEnabled = true
                 val gmsLoc = if (task.isSuccessful) task.result else null
+
                 val sb = StringBuilder()
                 if (activeState.isActive) {
                     sb.append("الموقع المثبّت المطلوب:\n")
@@ -317,16 +337,29 @@ class MainActivity : AppCompatActivity() {
                     sb.append("الحالة الحالية: الموقع الوهمي متوقف\n\n")
                 }
 
-                sb.append("قراءة GPS النظام:\n")
-                sb.append(
-                    if (gpsLoc != null) formatVerificationLine(gpsLoc, activeState)
-                    else "لا توجد قراءة GPS بعد"
-                )
-                sb.append("\n\nقراءة Google Fused:\n")
-                sb.append(
-                    if (gmsLoc != null) formatVerificationLine(gmsLoc, activeState)
-                    else "لا توجد قراءة Google Fused بعد"
-                )
+                sb.append("1) GPS النظام:\n")
+                sb.append(formatDetailedProviderCheck(gpsLoc, activeState))
+                sb.append("\n\n2) Network النظام:\n")
+                sb.append(formatDetailedProviderCheck(netLoc, activeState))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    sb.append("\n\n3) Fused النظام (Android 12+):\n")
+                    sb.append(formatDetailedProviderCheck(fusedSysLoc, activeState))
+                }
+                sb.append("\n\n4) Google Maps (Play Services Fused — حي):\n")
+                sb.append(formatDetailedProviderCheck(gmsLoc, activeState))
+
+                if (activeState.isActive && gmsLoc != null) {
+                    val dist = FloatArray(1)
+                    Location.distanceBetween(
+                        activeState.latitude, activeState.longitude,
+                        gmsLoc.latitude, gmsLoc.longitude, dist
+                    )
+                    if (dist[0] > 100f) {
+                        sb.append("\n\n⚠ تنبيه: خرائط Google ما زالت تقرأ موقعاً مختلفاً. أوقف 'دقة الموقع من Google' و'البحث عبر Wi-Fi' من إعدادات الموقع في هاتفك.")
+                    } else {
+                        sb.append("\n\n✓ ممتاز! خرائط Google وجميع التطبيقات تقرأ الموقع الوهمي بدقة تامة.")
+                    }
+                }
 
                 AlertDialog.Builder(this)
                     .setTitle(R.string.btn_live_verify)
@@ -336,9 +369,19 @@ class MainActivity : AppCompatActivity() {
             }
     }
 
-    private fun formatVerificationLine(actual: Location, activeState: ActiveMockState): String {
+    private fun formatDetailedProviderCheck(actual: Location?, activeState: ActiveMockState): String {
+        if (actual == null) return "لا توجد قراءة حالياً"
         val coords = formatCoordinates(actual.latitude, actual.longitude)
-        if (!activeState.isActive) return coords
+        val ageSec = ((System.currentTimeMillis() - actual.time) / 1000L).coerceAtLeast(0L)
+        val isMockFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            actual.isMock
+        } else {
+            @Suppress("DEPRECATION")
+            actual.isFromMockProvider
+        }
+        val meta = "الدقة: ${actual.accuracy.toInt()}م | العمر: ${ageSec}ث | وهمي: ${if (isMockFlag) "نعم" else "لا"}"
+        if (!activeState.isActive) return "$coords\n$meta"
+
         val results = FloatArray(1)
         Location.distanceBetween(
             activeState.latitude,
@@ -349,7 +392,7 @@ class MainActivity : AppCompatActivity() {
         )
         val distMeters = results[0].toInt()
         val matchNote = if (distMeters <= 50) "متطابق ✓ (فرق $distMeters متر)" else "مختلف ✗ (فرق $distMeters متر)"
-        return "$coords\n$matchNote"
+        return "$coords\n$matchNote\n$meta"
     }
 
     private fun showAddLocationDialog() {
@@ -474,12 +517,12 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val urlInText = extractFirstUrl(raw)
-        val sharedPlaceName = extractPlaceNameFromShareText(raw)
+        val urlInText = CoordinateParser.extractFirstUrl(raw)
+        val sharedPlaceName = CoordinateParser.extractPlaceNameFromShareText(raw)
         if (urlInText != null) {
-            val fromUrl = parseCoordinatesFromUrlOrHtml(urlInText)
+            val fromUrl = CoordinateParser.parseCoordinatesFromUrlOrHtml(urlInText)
             if (fromUrl != null) {
-                val urlName = extractPlaceNameFromUrl(urlInText) ?: sharedPlaceName
+                val urlName = CoordinateParser.extractPlaceNameFromUrl(urlInText) ?: sharedPlaceName
                 commitManualLocation(fromUrl.first, fromUrl.second, urlName)
                 return
             }
@@ -487,13 +530,18 @@ class MainActivity : AppCompatActivity() {
             hideKeyboard()
             Toast.makeText(this, getString(R.string.toast_resolving_link), Toast.LENGTH_SHORT).show()
             linkExecutor.execute {
-                val resolved = resolveCoordinatesFromShortUrl(urlInText)
+                val (resolved, discoveredName) = CoordinateParser.resolveShortUrlNetwork(urlInText)
+                val finalResult = resolved ?: discoveredName?.let { placeName ->
+                    geocodePlaceNameWorldwide(placeName)?.let { (lat, lon) ->
+                        ParsedLocationResult(lat, lon, placeName)
+                    }
+                }
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
                     btnSaveManual.isEnabled = true
-                    if (resolved != null) {
-                        val placeName = resolved.third ?: sharedPlaceName
-                        commitManualLocation(resolved.first, resolved.second, placeName)
+                    if (finalResult != null) {
+                        val placeName = finalResult.suggestedName ?: sharedPlaceName
+                        commitManualLocation(finalResult.latitude, finalResult.longitude, placeName)
                     } else {
                         Toast.makeText(
                             this,
@@ -506,13 +554,65 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val parsed = parseCoordinates(raw)
+        val parsed = CoordinateParser.parsePlainCoordinates(raw)
         if (parsed == null) {
             Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
             return
         }
 
         commitManualLocation(parsed.first, parsed.second, sharedPlaceName)
+    }
+
+    private fun geocodePlaceNameWorldwide(placeName: String): Pair<Double, Double>? {
+        return geocodeWithLocale(placeName, Locale.US)
+            ?: geocodeWithLocale(placeName, Locale.getDefault())
+            ?: geocodeWithPhoton(placeName)
+    }
+
+    private fun geocodeWithLocale(placeName: String, locale: Locale): Pair<Double, Double>? {
+        if (!Geocoder.isPresent()) return null
+        return try {
+            val geocoder = Geocoder(this, locale)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                var result: Pair<Double, Double>? = null
+                val latch = CountDownLatch(1)
+                geocoder.getFromLocationName(placeName, 1) { addresses ->
+                    val first = addresses.firstOrNull()
+                    if (first != null) result = first.latitude to first.longitude
+                    latch.countDown()
+                }
+                latch.await(5, TimeUnit.SECONDS)
+                result
+            } else {
+                @Suppress("DEPRECATION")
+                val first = geocoder.getFromLocationName(placeName, 1)?.firstOrNull() ?: return null
+                first.latitude to first.longitude
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun geocodeWithPhoton(placeName: String): Pair<Double, Double>? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val encoded = java.net.URLEncoder.encode(placeName, "UTF-8")
+            val url = URL("https://photon.komoot.io/api/?q=$encoded&limit=1")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", "LocationPinAndroidApp/4.0")
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val features = org.json.JSONObject(body).optJSONArray("features") ?: return null
+            if (features.length() == 0) return null
+            val coords = features.getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates")
+            coords.getDouble(1) to coords.getDouble(0)
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     private fun commitManualLocation(lat: Double, lon: Double, suggestedName: String? = null) {
@@ -1109,7 +1209,27 @@ class MainActivity : AppCompatActivity() {
 
             tvName.text = item.name
             btnFavorite.text = if (item.isFavorite) "★" else "☆"
-            tvCoords.text = formatCoordinates(item.latitude, item.longitude)
+            tvCoords.text = "${formatCoordinates(item.latitude, item.longitude)}  ↗"
+            tvCoords.setOnClickListener {
+                val uri = Uri.parse("geo:${item.latitude},${item.longitude}?q=${item.latitude},${item.longitude}")
+                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    setPackage("com.google.android.apps.maps")
+                }
+                try {
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    try {
+                        startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://www.google.com/maps/search/?api=1&query=${item.latitude},${item.longitude}")
+                            )
+                        )
+                    } catch (_: Exception) {
+                        // Ignore.
+                    }
+                }
+            }
 
             btnFavorite.setOnClickListener {
                 storage.toggleFavorite(item.id)

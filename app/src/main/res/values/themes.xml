@@ -19,4 +19,41 @@
         <item name="android:windowBackground">@color/screen_background</item>
         <item name="android:statusBarColor">@color/header_start</item>
     </style>
+
+    <!-- Accent Theme Overlays -->
+    <style name="Theme.LocationPin.Emerald" parent="Theme.LocationPin">
+        <item name="colorPrimary">#059669</item>
+        <item name="colorPrimaryVariant">#065F46</item>
+        <item name="android:statusBarColor">#065F46</item>
+    </style>
+
+    <style name="Theme.LocationPin.Emerald.NoActionBar" parent="Theme.LocationPin.NoActionBar">
+        <item name="colorPrimary">#059669</item>
+        <item name="colorPrimaryVariant">#065F46</item>
+        <item name="android:statusBarColor">#065F46</item>
+    </style>
+
+    <style name="Theme.LocationPin.Purple" parent="Theme.LocationPin">
+        <item name="colorPrimary">#7C3AED</item>
+        <item name="colorPrimaryVariant">#5B21B6</item>
+        <item name="android:statusBarColor">#5B21B6</item>
+    </style>
+
+    <style name="Theme.LocationPin.Purple.NoActionBar" parent="Theme.LocationPin.NoActionBar">
+        <item name="colorPrimary">#7C3AED</item>
+        <item name="colorPrimaryVariant">#5B21B6</item>
+        <item name="android:statusBarColor">#5B21B6</item>
+    </style>
+
+    <style name="Theme.LocationPin.Amber" parent="Theme.LocationPin">
+        <item name="colorPrimary">#D97706</item>
+        <item name="colorPrimaryVariant">#92400E</item>
+        <item name="android:statusBarColor">#92400E</item>
+    </style>
+
+    <style name="Theme.LocationPin.Amber.NoActionBar" parent="Theme.LocationPin.NoActionBar">
+        <item name="colorPrimary">#D97706</item>
+        <item name="colorPrimaryVariant">#92400E</item>
+        <item name="android:statusBarColor">#92400E</item>
+    </style>
 </resources>

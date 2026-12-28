@@ -37,8 +37,8 @@ jobs:
           path: ~/.android/debug.keystore
           key: locationpin-debug-keystore-v1
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Run Unit Tests & Build Debug APK
+        run: gradle testDebugUnitTest assembleDebug
 
       - name: Upload LocationPin APK
         uses: actions/upload-artifact@v4

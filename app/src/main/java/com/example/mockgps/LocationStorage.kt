@@ -1,5 +1,6 @@
 package com.example.mockgps
 
+import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.appcompat.app.AppCompatDelegate
@@ -281,6 +282,22 @@ class LocationStorage(context: Context) {
         prefs.edit().putLong(KEY_UPDATE_INTERVAL_MS, intervalMs).apply()
     }
 
+    fun getAccentTheme(): Int = prefs.getInt(KEY_ACCENT_THEME, ACCENT_BLUE)
+
+    fun setAccentTheme(accent: Int) {
+        prefs.edit().putInt(KEY_ACCENT_THEME, accent).apply()
+    }
+
+    fun applyAccentTheme(activity: Activity, noActionBar: Boolean = false) {
+        val themeRes = when (getAccentTheme()) {
+            ACCENT_EMERALD -> if (noActionBar) R.style.Theme_LocationPin_Emerald_NoActionBar else R.style.Theme_LocationPin_Emerald
+            ACCENT_PURPLE -> if (noActionBar) R.style.Theme_LocationPin_Purple_NoActionBar else R.style.Theme_LocationPin_Purple
+            ACCENT_AMBER -> if (noActionBar) R.style.Theme_LocationPin_Amber_NoActionBar else R.style.Theme_LocationPin_Amber
+            else -> if (noActionBar) R.style.Theme_LocationPin_NoActionBar else R.style.Theme_LocationPin
+        }
+        activity.setTheme(themeRes)
+    }
+
     private fun serializeLocations(locations: List<SavedLocation>): String {
         val array = JSONArray()
         for (item in locations) {
@@ -321,10 +338,16 @@ class LocationStorage(context: Context) {
         private const val KEY_AUTO_START_BOOT = "auto_start_boot_enabled"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_UPDATE_INTERVAL_MS = "update_interval_ms"
+        private const val KEY_ACCENT_THEME = "accent_theme"
 
         const val THEME_SYSTEM = 0
         const val THEME_LIGHT = 1
         const val THEME_DARK = 2
+
+        const val ACCENT_BLUE = 0
+        const val ACCENT_EMERALD = 1
+        const val ACCENT_PURPLE = 2
+        const val ACCENT_AMBER = 3
 
         private const val FIELD_ID = "id"
         private const val FIELD_NAME = "name"
