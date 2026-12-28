@@ -291,8 +291,15 @@ class MainActivity : AppCompatActivity() {
         when (incomingIntent.action) {
             Intent.ACTION_SEND -> {
                 val sharedText = incomingIntent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+                val sharedSubject = incomingIntent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.takeIf { it.isNotBlank() }
                 if (sharedText.isNotEmpty()) {
-                    processLinkOrCoords(sharedText, customName = null)
+                    processLinkOrCoords(sharedText, customName = sharedSubject)
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                val dataStr = incomingIntent.dataString?.trim().orEmpty()
+                if (dataStr.isNotEmpty()) {
+                    processLinkOrCoords(dataStr, customName = null)
                 }
             }
             ACTION_ACTIVATE_SHORTCUT -> {

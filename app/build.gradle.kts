@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.mockgps"
         minSdk = 24
         targetSdk = 34
-        versionCode = 16
-        versionName = "5.0.1"
+        versionCode = 17
+        versionName = "5.1"
     }
 
     signingConfigs {
