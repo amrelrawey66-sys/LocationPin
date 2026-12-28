@@ -18,6 +18,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -176,30 +177,111 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveManualCoordinates() {
         val raw = etManualCoords.text?.toString()?.trim().orEmpty()
-        val parts = raw.split(",", "،", " ").map { it.trim() }.filter { it.isNotEmpty() }
-        if (parts.size != 2) {
-            Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
-            return
-        }
-        val lat = parts[0].toDoubleOrNull()
-        val lon = parts[1].toDoubleOrNull()
-        if (lat == null || lon == null || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
+        val parsed = parseCoordinates(raw)
+        if (parsed == null) {
             Toast.makeText(this, getString(R.string.toast_invalid_coords), Toast.LENGTH_LONG).show()
             return
         }
 
+        val (lat, lon) = parsed
         val enteredName = etLocationName.text?.toString()?.trim()
             .orEmpty()
             .ifBlank { getString(R.string.default_location_name) }
 
         storage.saveOrUpdateLocation(enteredName, lat, lon)
         etManualCoords.setText("")
+        hideKeyboard()
         Toast.makeText(
             this,
-            getString(R.string.toast_location_saved_format, enteredName),
-            Toast.LENGTH_SHORT
+            "${getString(R.string.toast_location_saved_format, enteredName)} (${formatCoordinates(lat, lon)})",
+            Toast.LENGTH_LONG
         ).show()
         refreshUi()
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        currentFocus?.windowToken?.let { token ->
+            imm?.hideSoftInputFromWindow(token, 0)
+        }
+    }
+
+    private fun normalizeDigits(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            when (ch) {
+                in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
+                in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
+                '٫' -> sb.append('.')
+                '،', '؛' -> sb.append(',')
+                '−', '–', '—' -> sb.append('-')
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun parseCoordinates(rawInput: String): Pair<Double, Double>? {
+        val normalized = normalizeDigits(rawInput).trim()
+        if (normalized.isEmpty()) return null
+
+        // 1. Google Maps URL formats: @lat,lon or !3dlat!4dlon or q=lat,lon
+        val atMatch = Regex("""@(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)""").find(normalized)
+        if (atMatch != null) {
+            val lat = atMatch.groupValues[1].toDoubleOrNull()
+            val lon = atMatch.groupValues[2].toDoubleOrNull()
+            if (lat != null && lon != null && isValidLatLon(lat, lon)) return lat to lon
+        }
+
+        val bangMatch = Regex("""!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)""").find(normalized)
+        if (bangMatch != null) {
+            val lat = bangMatch.groupValues[1].toDoubleOrNull()
+            val lon = bangMatch.groupValues[2].toDoubleOrNull()
+            if (lat != null && lon != null && isValidLatLon(lat, lon)) return lat to lon
+        }
+
+        // 2. DMS format: e.g. 33°53'37.7"N 35°32'30.5"E
+        val dmsRegex = Regex(
+            """(\d{1,3})[°\s]+(\d{1,2})['′\s]+(\d{1,2}(?:\.\d+)?)["″\s]*([NnSsEeWw])"""
+        )
+        val dmsMatches = dmsRegex.findAll(normalized).toList()
+        if (dmsMatches.size >= 2) {
+            fun toDecimal(m: MatchResult): Double {
+                val deg = m.groupValues[1].toDouble()
+                val min = m.groupValues[2].toDouble()
+                val sec = m.groupValues[3].toDouble()
+                val dir = m.groupValues[4].uppercase(Locale.US)
+                val value = deg + min / 60.0 + sec / 3600.0
+                return if (dir == "S" || dir == "W") -value else value
+            }
+            val lat = toDecimal(dmsMatches[0])
+            val lon = toDecimal(dmsMatches[1])
+            if (isValidLatLon(lat, lon)) return lat to lon
+        }
+
+        // 3. Decimal with optional N/S/E/W or plain numbers separated by comma/space/semicolon/newline
+        val numberWithDirRegex = Regex("""(-?\d+(?:\.\d+)?)\s*°?\s*([NnSsEeWw])?""")
+        val numMatches = numberWithDirRegex.findAll(normalized).toList()
+        if (numMatches.size >= 2) {
+            fun parseVal(m: MatchResult): Double? {
+                val base = m.groupValues[1].toDoubleOrNull() ?: return null
+                val dir = m.groupValues[2].uppercase(Locale.US)
+                return when (dir) {
+                    "S", "W" -> -kotlin.math.abs(base)
+                    "N", "E" -> kotlin.math.abs(base)
+                    else -> base
+                }
+            }
+            val lat = parseVal(numMatches[0])
+            val lon = parseVal(numMatches[1])
+            if (lat != null && lon != null && isValidLatLon(lat, lon)) return lat to lon
+        }
+
+        return null
+    }
+
+    private fun isValidLatLon(lat: Double, lon: Double): Boolean {
+        return lat in -90.0..90.0 && lon in -180.0..180.0
     }
 
     @SuppressLint("MissingPermission")

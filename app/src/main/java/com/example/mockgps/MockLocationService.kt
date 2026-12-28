@@ -161,11 +161,19 @@ class MockLocationService : Service() {
         // Primary GPS provider must succeed (throws SecurityException if not selected in Developer Options).
         registerSingleTestProvider(LocationManager.GPS_PROVIDER)
 
-        // Also mock NETWORK_PROVIDER for full app & browser coverage.
+        // Also mock NETWORK_PROVIDER (and FUSED_PROVIDER on API 31+) for full app & browser coverage.
         try {
             registerSingleTestProvider(LocationManager.NETWORK_PROVIDER)
         } catch (_: IllegalArgumentException) {
             // Some devices may restrict network test provider; GPS provider remains active.
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                registerSingleTestProvider(LocationManager.FUSED_PROVIDER)
+            } catch (_: IllegalArgumentException) {
+                // Some devices may restrict fused test provider; GPS provider remains active.
+            }
         }
     }
 
