@@ -121,7 +121,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        title = "Location Pin v1.7"
+        title = "Location Pin v1.8"
 
         storage = LocationStorage(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -807,7 +807,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startMockLocation(location: SavedLocation) {
-        if (!hasLocationPermission()) {
+        val fineGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!fineGranted) {
+            Toast.makeText(
+                this,
+                "يرجى منح صلاحية الموقع الدقيق (Precise) لتفعيل الموقع الوهمي",
+                Toast.LENGTH_LONG
+            ).show()
             requestRequiredPermissionsIfNeeded()
             return
         }
@@ -856,7 +865,9 @@ class MainActivity : AppCompatActivity() {
             cardStatus.strokeColor = ContextCompat.getColor(this, R.color.status_active_stroke)
             tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.status_active_text))
             tvStatusTitle.text = getString(R.string.status_active_format, state.name)
-            tvStatusCoords.text = formatCoordinates(state.latitude, state.longitude)
+            val diag = storage.getMockDiagnostic()
+            val coordsLine = formatCoordinates(state.latitude, state.longitude)
+            tvStatusCoords.text = if (diag.isNotEmpty()) "$coordsLine\n$diag" else coordsLine
             tvStatusCoords.visibility = View.VISIBLE
             btnStopMock.visibility = View.VISIBLE
             btnStopMock.isEnabled = true

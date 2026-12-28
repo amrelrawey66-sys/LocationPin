@@ -117,6 +117,14 @@ class LocationStorage(context: Context) {
             .apply()
     }
 
+    fun setMockDiagnostic(status: String) {
+        prefs.edit().putString(KEY_MOCK_DIAGNOSTIC, status).apply()
+    }
+
+    fun getMockDiagnostic(): String {
+        return prefs.getString(KEY_MOCK_DIAGNOSTIC, "") ?: ""
+    }
+
     fun clearActiveMock() {
         prefs.edit()
             .putBoolean(KEY_IS_MOCK_ACTIVE, false)
@@ -124,6 +132,7 @@ class LocationStorage(context: Context) {
             .remove(KEY_ACTIVE_NAME)
             .remove(KEY_ACTIVE_LAT)
             .remove(KEY_ACTIVE_LON)
+            .remove(KEY_MOCK_DIAGNOSTIC)
             .apply()
     }
 
@@ -166,6 +175,7 @@ class LocationStorage(context: Context) {
         const val KEY_ACTIVE_NAME = "active_name"
         const val KEY_ACTIVE_LAT = "active_lat"
         const val KEY_ACTIVE_LON = "active_lon"
+        const val KEY_MOCK_DIAGNOSTIC = "mock_diagnostic"
 
         private const val FIELD_ID = "id"
         private const val FIELD_NAME = "name"
